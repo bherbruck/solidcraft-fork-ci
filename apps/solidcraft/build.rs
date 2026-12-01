@@ -13,13 +13,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // overflows 1 MiB (#15438).
     if std::env::var("CARGO_CFG_TARGET_ENV")? == "msvc" {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
-        // The window's libraries load when the window first calls them, not when the program
-        // starts: Windows Server Core has none of them, and `solidcraft-cli.exe` starts this
-        // program as the CLI there (src/cli_console.rs). Each is a plain function import; the
-        // CLI path never calls one.
-        for dll in DELAY_LOADED {
-            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
-        }
+        // OpenGL loads when the window first calls it, not when the program starts: Windows
+        // Server Core has no opengl32.dll (it has every other library the app imports), and
+        // `solidcraft-cli.exe` starts this program as the CLI there (src/cli_console.rs). The CLI
+        // never calls OpenGL: its headless devices use D3D12 or Vulkan (viewport-gpu `select`).
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:opengl32.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").ok_or("missing OUT_DIR")?);
@@ -31,11 +29,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     embed_resource::compile_for(&rc, ["solidcraft"], embed_resource::NONE).manifest_required()?;
     Ok(())
 }
-
-/// Libraries of the window (OpenGL, the window frame and theme, UI Automation, text input, 3D
-/// mice) that Windows Server Core does not have. packaging/windows/package.ps1 checks that the
-/// app imports none of them directly.
-const DELAY_LOADED: [&str; 6] = ["opengl32.dll", "dwmapi.dll", "uxtheme.dll", "uiautomationcore.dll", "imm32.dll", "hid.dll"];
 
 /// The Windows version resource (what Explorer's Details tab shows and what a launcher reads).
 /// `FileVersion` and `ProductVersion` are the package version verbatim (`0.25.1`, `0.26.0-rc.1`):
