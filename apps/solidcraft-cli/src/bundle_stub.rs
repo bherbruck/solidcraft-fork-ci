@@ -7,14 +7,11 @@
 //!
 //! On Windows the app is a window program (no console of its own), so this launcher stays running:
 //! it starts `solidcraft.exe --cli …` with the same standard input, output and error, lets Ctrl+C
-//! reach the app (which shares this console; see `cli_console` in the app) instead of ending this
-//! launcher first, ends the app if the launcher is ended (a job object), and exits with the app's
-//! exit code. The app loads OpenGL only when its window draws with it (a delay-loaded import), so
+//! reach the app (which attaches to this console; see `cli_console` in the app) instead of ending
+//! this launcher first, and exits with the app's exit code. The app loads OpenGL only when its window draws with it (a delay-loaded import), so
 //! this also works on Windows Server Core, which has no opengl32.dll.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
-// Denied, not forbidden: the Windows launcher's console and job calls (`windows` below) have no
-// safe API.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
@@ -57,7 +54,9 @@ fn main() -> ExitCode {
         let _ = writeln!(std::io::stderr(), "solidcraft-cli: SolidCraft is not beside this program (solidcraft.exe); install SolidCraft again");
         return ExitCode::FAILURE;
     };
-    windows::leave_ctrl_c_to_the_app();
+    // Ctrl+C reaches every program on the console. The app ends on it, as the real CLI does; this
+    // launcher only notes it and waits, so it can pass the app's exit code on.
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     let mut child = match std::process::Command::new(&app).arg("--cli").args(std::env::args_os().skip(1)).spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -65,60 +64,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    windows::end_with_this_process(&child);
     match child.wait() {
         // The app's own code, also an NTSTATUS such as STATUS_CONTROL_C_EXIT after Ctrl+C.
         Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(error) => {
             let _ = writeln!(std::io::stderr(), "solidcraft-cli: lost {}: {error}", app.display());
             ExitCode::FAILURE
-        }
-    }
-}
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod windows {
-    use std::os::windows::io::AsRawHandle as _;
-    use windows_sys::Win32::Foundation::{FALSE, TRUE};
-    use windows_sys::core::BOOL;
-    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
-
-    /// Ctrl+C and Ctrl+Break go to every program on the console: the app (attached to it) ends
-    /// on its own, and this launcher waits for it to pass its exit code on. A closing console still
-    /// ends the launcher, and the job object then ends the app.
-    unsafe extern "system" fn handler(event: u32) -> BOOL {
-        if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT { TRUE } else { FALSE }
-    }
-
-    pub fn leave_ctrl_c_to_the_app() {
-        // SAFETY: registers a handler with the signature the API expects; it touches no state.
-        unsafe {
-            SetConsoleCtrlHandler(Some(handler), TRUE);
-        }
-    }
-
-    /// Put the app in a job that ends it when this launcher ends, however that happens (an MCP
-    /// client closing its server, Task Manager), so no engine is left running without a caller.
-    /// The job handle stays open until this process exits.
-    pub fn end_with_this_process(child: &std::process::Child) {
-        // SAFETY: plain Win32 calls on a fresh job handle and the child's live process handle;
-        // the limit struct is zeroed and then filled with the one flag, as the API documents.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                return;
-            }
-            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
-            if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size) != 0 {
-                AssignProcessToJobObject(job, child.as_raw_handle());
-            }
         }
     }
 }
