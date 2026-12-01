@@ -9,8 +9,8 @@
 //! it starts `solidcraft.exe --cli …` with the same standard input, output and error, lets Ctrl+C
 //! reach the app (which shares this console; see `cli_console` in the app) instead of ending this
 //! launcher first, ends the app if the launcher is ended (a job object), and exits with the app's
-//! exit code. The app loads its window libraries (OpenGL, DWM, themes, UI Automation) only when it
-//! opens a window, so this works on Windows Server Core, which has none of them.
+//! exit code. The app loads OpenGL only when its window draws with it (a delay-loaded import), so
+//! this also works on Windows Server Core, which has no opengl32.dll.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 // Denied, not forbidden: the Windows launcher's console and job calls (`windows` below) have no
 // safe API.

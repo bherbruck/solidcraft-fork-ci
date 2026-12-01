@@ -6215,6 +6215,7 @@ dependencies = [
  "solidcraft-viewport",
  "solidcraft-viewport-gpu",
  "wat",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
