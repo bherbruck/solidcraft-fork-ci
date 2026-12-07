@@ -948,7 +948,14 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        let plane = Surface::from(Plane::from_normal(Point3::new(0.0, 0.0, 0.0), Vec3::Z));
+        // (bounded round the blob: its NURBS form is what the station solves read)
+        let plane = Surface::from(Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            crate::math::Vec2::new(1.0, 1.0),
+            &crate::geom::extent2d::Extent2d::from_bounds(-30.0, -30.0, 30.0, 30.0),
+        ));
         let at_z =
             |z: f64| -> Vec<Point3> { pts.iter().map(|&(x, y)| Point3::new(x, y, z)).collect() };
         // the traced rails on [0, 1]: the wall's at the centre's height, the plane's in it
