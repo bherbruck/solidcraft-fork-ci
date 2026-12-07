@@ -7695,7 +7695,7 @@ Shape { geometry Box { size 2 2 2 } }",
         assert!(!opened.model.has_unkept() && !opened.is_dirty());
         assert_eq!(volumes(&opened), volumes(&s));
         // The stepped open does the same.
-        let mut steps = super::open_steps::OpenSteps::start(&json!({"path": path}), solidcraft_kernel::Validation::default()).unwrap().unwrap();
+        let steps = super::open_steps::OpenSteps::start(&json!({"path": path}), solidcraft_kernel::Validation::default()).unwrap().unwrap();
         assert!(steps.done());
         let mut stepped = Session::default();
         steps.finish(&mut stepped).unwrap();
@@ -7752,7 +7752,9 @@ Shape { geometry Box { size 2 2 2 } }",
         opened.execute("doc.open", &json!({"path": path})).unwrap();
         assert_eq!(opened.model.recomputed, 0);
         assert_eq!(volumes(&opened), volumes(&other), "shown as saved at once");
-        assert!(opened.settle_recheck(true).is_empty(), "never compared");
+        // What came out differently is said, and shown as rebuilt: nothing is kept as saved.
+        let said = opened.settle_recheck(true).join(" ");
+        assert!(!said.contains("Saved Model"), "{said}");
         assert_eq!(opened.doc.features.len(), 2);
         assert_eq!(volumes(&opened), volumes(&s), "this build's model once rebuilt");
     }

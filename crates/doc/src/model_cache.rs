@@ -1872,12 +1872,17 @@ impl Model {
             // A fingerprint reads the state before its feature (where the bodies it takes lie).
             // After a state the file left out, the saved one is taken: `evaluate` works that state
             // out, checks the fingerprints after it, and evaluates again from one that differs.
-            prev = if exact {
+            // Shown at once, a feature after a state the file left out takes the fingerprint
+            // [`Model::is_current`] gives it from the state standing in: the model is current
+            // until the document changes, and the next evaluation works out every state after
+            // the one left out.
+            let checked = exact;
+            prev = if exact || at_once {
                 chain_fingerprint(eval_doc, &vals, f, prev, i >= marker, &import_digests, Some(&before), &constructions, &feature_components)
             } else {
                 saved
             };
-            if r.get("id").and_then(Json::as_u64) != Some(f.id) || (fingerprints_match && saved != prev) {
+            if r.get("id").and_then(Json::as_u64) != Some(f.id) || (fingerprints_match && checked && saved != prev) {
                 return Err(bad("saved model: the document changed"));
             }
             let ms = r.get("ms").and_then(Json::as_f64).filter(|ms| ms.is_finite()).ok_or_else(|| bad("saved model: time"))?;
