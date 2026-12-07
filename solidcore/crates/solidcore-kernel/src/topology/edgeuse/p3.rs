@@ -534,6 +534,56 @@ pub(crate) fn gap_sample_key(
     fit_gap_surface_key(d, b, f)
 }
 
+/// AUDIT ONLY: why [`gap_sample_key`] gave no key.
+pub(crate) fn audit_no_key_why(k: &Kernel, b: &Brep, e: EdgeId, f: FaceId) -> String {
+    fn skind(s: &Surface) -> String {
+        use crate::surface::surface::SurfaceKind as K;
+        let base = match s.kind() {
+            K::Cone(_) => "cone",
+            K::BSpline(_) => "bspline",
+            K::CurveBounded(_) => "curve-bounded",
+            K::Plane(_) => "plane",
+            K::SurfOfRevolution(_) => "revolution",
+            K::Step(_) => "step",
+            K::OffsetSurface(_) => "offset-surface",
+            K::SrfInVolume(_) => "srf-in-volume",
+            K::Sphere(_) => "sphere",
+            K::Torus(_) => "torus",
+            K::SurfOfExtrusion(_) => "extrusion",
+            K::ProceduralBlend(_) => "procedural-blend",
+            K::BallPatch(_) => "ball-patch",
+        };
+        let proc_def = if s.procedural_definition().is_some() { "+procdef" } else { "" };
+        format!("{base}{proc_def}")
+    }
+    let Ok(edge) = b.edge(e) else { return "gap.nokey dangling edge".into() };
+    let Some(curve) = edge.curve.as_ref() else { return "gap.nokey edge without curve".into() };
+    if crate::curve::curve::p5::CurveMemoKey::of_kernel_outside_boolean(k).is_none() {
+        return "gap.nokey memo off".into();
+    }
+    let mut d = Digest::new();
+    if curve.content(&mut d).is_none() {
+        let extra = match curve.kind() {
+            crate::curve::curve::CurveKind::CrvOnSurf(c) => format!(" on {}", skind(c.surface())),
+            _ => String::new(),
+        };
+        return format!("gap.nokey curve {}{extra}", curve.kind().name());
+    }
+    if edge.interval.content(&mut d).is_none() {
+        return "gap.nokey interval".into();
+    }
+    let Some(surface) = b.face(f).ok().and_then(|x| x.surface.as_ref()) else {
+        return "gap.nokey face without surface".into();
+    };
+    if surface.face_zone_tol_3d().is_err() {
+        return format!("gap.nokey zone tol of {}", skind(surface));
+    }
+    if surface.eval_content(&mut d).is_none() {
+        return format!("gap.nokey surface {}", skind(surface));
+    }
+    "gap.nokey other".into()
+}
+
 /// [`gap_sample_key`] of `curve` over `interval` on `surface`, the edge's curve and interval
 /// and the face's surface as the B-rep holds them (or evaluation copies of them,
 /// [`Curve::clone_for_evaluation`], [`Surface::clone_for_evaluation`], which keep every part the

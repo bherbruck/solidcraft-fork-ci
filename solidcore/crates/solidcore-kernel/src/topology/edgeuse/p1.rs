@@ -1082,6 +1082,10 @@ pub fn calc_max_edge_face_gap(
             ak,
         )
     });
+    let _awhy = (key.is_none())
+        .then_some(_akey)
+        .flatten()
+        .and_then(|ak| crate::once_audit::enter_key(&crate::topology::edgeuse::p3::audit_no_key_why(k, b, e, f), ak));
     let (edge_t, face_uv) = if let Some(at) = remembered {
         at
     } else {
