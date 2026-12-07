@@ -157,6 +157,7 @@ use crate::math::{max2, max4, min2, EFF_ZERO, EFF_ZERO_SQ};
 use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm, CanonicalData, KnotType};
 use crate::nurbs::math::gamma;
 use crate::offset::construction::bernstein::Binomials;
+use crate::query::distance_bound::BezierPatches;
 use crate::surface::surface::p2::{drop_vectors, TsectCurveType};
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
@@ -2196,7 +2197,11 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             let probe_b = std::time::Instant::now();
             let built = self.build_flush_geometry(solver, k, pseudo, &pnts, &knots, out)?;
             if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
-                eprintln!("VFPROBE round={round} stations={} build_ms={:.1}", pnts.len(), probe_b.elapsed().as_secs_f64() * 1e3);
+                eprintln!(
+                    "VFPROBE round={round} stations={} build_ms={:.1}",
+                    pnts.len(),
+                    probe_b.elapsed().as_secs_f64() * 1e3
+                );
             }
             // (a round whose law has corners, built wholly from the pieces' definitions, is
             // their certified nets joined, not a skin of the stations; where some pieces are
@@ -2230,7 +2235,10 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 let probe_s = std::time::Instant::now();
                 let r = self.skin_splits(solver, k, &pnts, &skins, &mut mid_sections)?;
                 if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
-                    eprintln!("VFPROBE round={round} skin_splits_ms={:.1}", probe_s.elapsed().as_secs_f64() * 1e3);
+                    eprintln!(
+                        "VFPROBE round={round} skin_splits_ms={:.1}",
+                        probe_s.elapsed().as_secs_f64() * 1e3
+                    );
                 }
                 r
             };
@@ -2636,7 +2644,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             if held {
                 let mut mid = mid;
                 mid.curve_parameter = at;
-                pending.push((j, at, mid, skin, domain));
+                pending.push((j, at, mid, net, domain));
                 continue;
             }
             if !held {
@@ -2652,7 +2660,10 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         let probe_n = pending.len();
         let probe_p0 = skin_bound::PROBE_PIECES.load(std::sync::atomic::Ordering::Relaxed);
         let probe_d0 = skin_bound::PROBE_DECOMP_NS.load(std::sync::atomic::Ordering::Relaxed);
-        for (j, at, mid, skin, domain) in pending {
+        // (each skin decomposed into its Bézier patches once for all its spans, when its first
+        // span is bounded: a skin without them bounds no span)
+        let mut patches: Vec<Option<Option<BezierPatches>>> = vec![None; nets.len()];
+        for (j, at, mid, net, domain) in pending {
             k.check_cancelled(OP_FLUSH)?;
             let ball = |i: usize| station_balls.get(i).copied().flatten();
             let mut nodes = Vec::new();
@@ -2670,15 +2681,37 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 pnts.get(j + 1).map_or(f64::NAN, |p| p.curve_parameter),
             );
             let bound = match BallFamily::through(&nodes, at, [lo, hi]) {
-                Some(family) => skin_bound::span_bound(
-                    k,
-                    skin,
-                    &family,
-                    [lo, hi],
-                    [domain.min().y, domain.max().y],
-                    tol,
-                    &binomials,
-                )?,
+                Some(family) => {
+                    let (Some(slot), Some(&(skin, _))) = (patches.get_mut(net), nets.get(net))
+                    else {
+                        return Err(SolidError::port_invariant(
+                            OP_FLUSH,
+                            "no skin runs over a span's middle",
+                        ));
+                    };
+                    let skin = match slot {
+                        Some(made) => made.as_ref(),
+                        None => slot
+                            .insert(match BezierPatches::of(k, skin) {
+                                Ok(made) => Some(made),
+                                Err(SolidError::Unsupported { .. }) => None,
+                                Err(e) => return Err(e),
+                            })
+                            .as_ref(),
+                    };
+                    match skin {
+                        Some(skin) => skin_bound::span_bound(
+                            k,
+                            skin,
+                            &family,
+                            [lo, hi],
+                            [domain.min().y, domain.max().y],
+                            tol,
+                            &binomials,
+                        )?,
+                        None => f64::INFINITY,
+                    }
+                }
                 None => f64::INFINITY,
             };
             worst = worst.max(bound);
