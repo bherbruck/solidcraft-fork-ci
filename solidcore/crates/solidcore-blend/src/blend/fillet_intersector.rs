@@ -2224,6 +2224,13 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 .map(|p| format!("{:.3}@{:.2}", p.crv_deriv().length(), p.curve_parameter))
                 .collect();
             eprintln!("VFPROBE speeds {}", speeds.join(" "));
+            for p in pnts.iter().step_by((pnts.len() / 25).max(1)) {
+                let c = p.crv_pos();
+                let d = p.crv_deriv();
+                let r0 = p.srf_pos(SrfIndex::First);
+                let r1 = p.srf_pos(SrfIndex::Second);
+                eprintln!("VFPROBE st t={:.4} c=({:.4},{:.4},{:.4}) d=({:.3},{:.3},{:.3}) ud=({:.5},{:.5}) s0=({:.3},{:.3},{:.3}) s1=({:.3},{:.3},{:.3})", p.curve_parameter, c.x, c.y, c.z, d.x, d.y, d.z, p.user_doubles[0], p.user_doubles[1], r0.x, r0.y, r0.z, r1.x, r1.y, r1.z);
+            }
             eprintln!("VFPROBE flush trace_points={} angle_rej={} rail_rej={} contact_rej={} accepted={} step_min={mn:e} step_max={mx:e} chord_max={cmx:e} t0={} t1={} angtol={}",
                 pnts.len(), ld(0), ld(1), ld(2), ld(3),
                 pnts.first().map_or(0.0, |p| p.curve_parameter), pnts.last().map_or(0.0, |p| p.curve_parameter), self.base.base.this_ang_tol_rad);

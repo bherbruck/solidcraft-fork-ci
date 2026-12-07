@@ -743,6 +743,20 @@ impl FilletSolver {
             solution = ls.solve_it(&guess_t, approx_tol_3d)?;
         }
 
+        if !solution.found {
+            static PROBE_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = PROBE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n % 100 == 0 && std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
+                eprintln!(
+                    "VFPROBE newton-fail #{n} step={} t={} guess={:?} got={:?} cur_ud={:?}",
+                    *step,
+                    current.curve_parameter,
+                    guess_t,
+                    solution.x,
+                    &current.user_doubles[..2]
+                );
+            }
+        }
         // when a solution was found - set output
         if solution.found {
             out.found_good_point = true;
