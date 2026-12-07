@@ -5310,3 +5310,26 @@ fn include_3d_keeps_off_plane_faces_vertices_and_sketch_points_in_3d_space() {
     assert_eq!(sk.curves.len(), 4, "coplanar face stays 2D planar");
     assert!(sk.wires.is_empty(), "coplanar face needs no 3D wires");
 }
+
+#[test]
+fn zz_open_probe() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.spline.fit_point", json!({"points": [[0, 0], [10, 14], [30, 20], [50, 12], [60, 0]]}));
+    run(&mut s, "sketch.line", json!({"points": [[60, 0], [0, 0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 10, "operation": "new_body", "body_name": "D"}));
+    let r = s.execute("solid.fillet", &json!({"edges": [[30, 20, 10]], "radius": 2}));
+    eprintln!("ZZOPEN fillet {:?}", r.as_ref().map(|_| "ok").map_err(|e| e.to_string()));
+    let st = s.model.state();
+    let body = st.bodies.iter().find(|b| b.name == "D").unwrap();
+    let record = body.body.record();
+    for e in &record.edges {
+        let n = match &e.curve {
+            solidcraft_kernel::api::record::brep::Curve::Spline { points, .. } => points.len(),
+            solidcraft_kernel::api::record::brep::Curve::RationalSpline { homogeneous, .. } => homogeneous.len(),
+            _ => 0,
+        };
+        eprintln!("ZZOPEN edge cps {n}");
+    }
+}

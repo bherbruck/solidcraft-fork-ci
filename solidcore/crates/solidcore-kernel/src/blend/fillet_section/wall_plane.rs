@@ -352,7 +352,7 @@ pub fn wall_and_plane_round(
     radius: f64,
 ) -> Result<Option<Surface>> {
     if radius <= 0.0 || tol <= 0.0 || !radius.is_finite() || tol.is_nan() {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     let [f0, f1] = faces;
     let [rail0, rail1] = rails;
@@ -360,7 +360,7 @@ pub fn wall_and_plane_round(
     let ivl = rail0.natural_interval();
     let (c0, c1) = (ivl.min(), ivl.max());
     if c1 <= c0 || c1.is_nan() || c0.is_nan() {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     // the ball's sides, as the traced build reads them: from its centre to each foot
     // against the face's normal there
@@ -382,7 +382,7 @@ pub fn wall_and_plane_round(
         };
     }
     let Some(cf) = ClosedForm::of(k, faces, sides, radius)? else {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     };
     let (ip, iw) = (cf.ip, 1 - cf.ip);
     let wall_face = if iw == 0 { f0 } else { f1 };
@@ -390,23 +390,24 @@ pub fn wall_and_plane_round(
     let (h, d) = (cf.h, cf.d);
     let pieces = &cf.profile;
     let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     };
     let (ta, tb) = (first.a, last.b);
+    eprintln!("WPROBE profile [{ta}, {tb}] pieces {} rails [{c0}, {c1}] rw0 {:?} rw1 {:?} rp0 {:?} rp1 {:?} prof0 {:?} prof1 {:?}", pieces.len(), rail_w.evaluate_point(c0)?, rail_w.evaluate_point(c1)?, (if ip == 0 { &*rail0 } else { &*rail1 }).evaluate_point(c0)?, (if ip == 0 { &*rail0 } else { &*rail1 }).evaluate_point(c1)?, first.cps.first(), last.cps.last());
     // a closed profile, and a loop of the round that starts at its start and runs its way
     let p_start = first.cps[0];
     let p_end = last.cps[3];
     let gap = Point2::new(p_end.x - p_start.x, p_end.y - p_start.y);
     if (gap.x * gap.x + gap.y * gap.y).sqrt() > tol * 1.0e-3 {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     let rw0 = rail_w.evaluate_point(c0)?;
     let rw1 = rail_w.evaluate_point(c1)?;
     if (rw1 - rw0).length() > tol {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     if (rw0 - cf.at(p_start, h)).length() > tol {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     let dr = rail_w.evaluate(c0, 1, false, false)?;
     let d_prof = Point2::new(
@@ -414,16 +415,16 @@ pub fn wall_and_plane_round(
         first.cps[1].y - first.cps[0].y,
     );
     let Some(dr) = dr.get(1).copied() else {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     };
     let d3 = cf.ex * d_prof.x + cf.ey * d_prof.y;
     if dr.dot(d3) <= 0.0 {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     // the traced ball's centre at the start is the closed form's
     let len = (d_prof.x * d_prof.x + d_prof.y * d_prof.y).sqrt();
     if len <= 0.0 {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     let n_right = Point2::new(d_prof.y / len, -d_prof.x / len);
     let centre_cf = cf.at(
@@ -431,17 +432,17 @@ pub fn wall_and_plane_round(
         h,
     );
     if (centre_cf - centre0).length() > tol {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     // the offset, and the profile on its knots
     let Some(fit) = fit_planar_offset(pieces, d, FIT_SHARE * tol) else {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     };
     let Some(prof) = profile_on_knots(pieces, &fit.curve.knots) else {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     };
     if prof.points.len() != fit.curve.points.len() {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     }
     // s from t: the traced interval, the same way
     let to_s = |t: f64| c0 + (t - ta) * (c1 - c0) / (tb - ta);
@@ -540,13 +541,13 @@ pub fn wall_and_plane_round(
             let wuv = new_wall_uv.evaluate_point(s)?;
             let pw = wall_face.evaluate_point(k, Point2::new(wuv.x, wuv.y))?;
             if (pw - new_wall_rail.evaluate_point(s)?).length() > check_tol {
-                return Ok(None);
+                { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
             }
             let puv = new_plane_uv.evaluate_point(s)?;
             let pp =
                 (if ip == 0 { f0 } else { f1 }).evaluate_point(k, Point2::new(puv.x, puv.y))?;
             if (pp - new_plane_rail.evaluate_point(s)?).length() > check_tol {
-                return Ok(None);
+                { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
             }
         }
     }
@@ -569,7 +570,7 @@ pub fn wall_and_plane_round(
         chamfer: None,
     };
     let Ok(blend) = ProceduralBlend::create(k, &net, &input, |order, _| order == 1) else {
-        return Ok(None);
+        { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
     };
     // the net against the definition at the middles of a few spans spread over it: within
     // its bound (a check of the closed form's reading of the faces, not its proof)
@@ -579,14 +580,14 @@ pub fn wall_and_plane_round(
         for v in [0.5, 1.0] {
             let Ok(exact) = super::definition::evaluate_definition(k, &blend, s, v, 0, 0, false)
             else {
-                return Ok(None);
+                { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
             };
             let Some(e) = exact.first().and_then(|r| r.first()).copied() else {
-                return Ok(None);
+                { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
             };
             let n = net.evaluate_point(Point2::new(s, v))?;
             if (n - e).length() > 2.0 * input.bound + 1.0e-9 {
-                return Ok(None);
+                { eprintln!("WPROBE none at {}", line!()); return Ok(None); }
             }
         }
     }
