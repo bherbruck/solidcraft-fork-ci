@@ -1017,7 +1017,7 @@ mod tests {
         let mut moved = c.control_points.clone();
         // a control point of the plane's row, in the plane, by ten bounds
         let i = 3 * (moved.len() / 6) + 2;
-        moved[i] = moved[i] + Vec3::new(10.0 * pb.bound(), 0.0, 0.0);
+        moved[i] += Vec3::new(10.0 * pb.bound(), 0.0, 0.0);
         let net = BSplineSurface::create_canonical(&CanonicalSurfaceData {
             u_degree: c.u_degree,
             v_degree: c.v_degree,
