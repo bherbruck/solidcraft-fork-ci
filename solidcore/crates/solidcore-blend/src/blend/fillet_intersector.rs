@@ -2195,7 +2195,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             out.curve_types.truncate(curve_types);
             let probe_b = std::time::Instant::now();
             let built = self.build_flush_geometry(solver, k, pseudo, &pnts, &knots, out)?;
-            if std::env::var_os("VARFILLET_PROBE").is_some() {
+            if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
                 eprintln!("VFPROBE round={round} stations={} build_ms={:.1}", pnts.len(), probe_b.elapsed().as_secs_f64() * 1e3);
             }
             // (a round whose law has corners, built wholly from the pieces' definitions, is
@@ -2229,7 +2229,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             } = {
                 let probe_s = std::time::Instant::now();
                 let r = self.skin_splits(solver, k, &pnts, &skins, &mut mid_sections)?;
-                if std::env::var_os("VARFILLET_PROBE").is_some() {
+                if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
                     eprintln!("VFPROBE round={round} skin_splits_ms={:.1}", probe_s.elapsed().as_secs_f64() * 1e3);
                 }
                 r
@@ -2687,7 +2687,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 splits.push((j, at, mid));
             }
         }
-        if std::env::var_os("VARFILLET_PROBE").is_some() {
+        if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
             eprintln!(
                 "VFPROBE skin_splits stations={} mids_total={} pending={} splits={} bound_ms={:.1} decomp_ms={:.1} pieces={} worst={:e} tol={:e}",
                 pnts.len(),
