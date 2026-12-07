@@ -105,6 +105,9 @@ const F2_CELLS: usize = 8;
 /// The most pieces one span's bound subdivides its skin into.
 pub(super) const MAX_PIECES: usize = 256;
 
+pub(super) static PROBE_PIECES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(super) static PROBE_DECOMP_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A solved ball of the round: its centre, its radius and the skin's parameter where the
 /// skin passes its touch circle.
 #[derive(Debug, Clone, Copy)]
@@ -986,7 +989,11 @@ pub(super) fn span_bound(
     let [u0, u1] = u;
     let [v0, v1] = v;
     let rect = Extent2d::from_bounds(u0, v0, u1, v1);
-    let (mut work, slack) = match pieces_about(k, skin, Some(&rect), family.origin) {
+    let probe_d = std::time::Instant::now();
+    let found = pieces_about(k, skin, Some(&rect), family.origin);
+    #[allow(clippy::cast_possible_truncation)]
+    PROBE_DECOMP_NS.fetch_add(probe_d.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    let (mut work, slack) = match found {
         Ok(found) => found,
         Err(SolidError::Unsupported { .. }) => return Ok(f64::INFINITY),
         Err(e) => return Err(e),
@@ -997,6 +1004,7 @@ pub(super) fn span_bound(
     let mut made = work.len();
     let mut worst = 0.0_f64;
     while let Some(piece) = work.pop() {
+        PROBE_PIECES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         k.check_cancelled(OP)?;
         let bound = match family.piece_bound(&piece, bi) {
             Ok(b) => b,

@@ -2193,7 +2193,11 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             k.check_cancelled(OP_FLUSH)?;
             out.deviations.truncate(deviations);
             out.curve_types.truncate(curve_types);
+            let probe_b = std::time::Instant::now();
             let built = self.build_flush_geometry(solver, k, pseudo, &pnts, &knots, out)?;
+            if std::env::var_os("VARFILLET_PROBE").is_some() {
+                eprintln!("VFPROBE round={round} stations={} build_ms={:.1}", pnts.len(), probe_b.elapsed().as_secs_f64() * 1e3);
+            }
             // (a round whose law has corners, built wholly from the pieces' definitions, is
             // their certified nets joined, not a skin of the stations; where some pieces are
             // skins, those are measured and the definitions passed over, `skin_splits`)
@@ -2222,7 +2226,14 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 splits,
                 worst,
                 not_finite_at,
-            } = self.skin_splits(solver, k, &pnts, &skins, &mut mid_sections)?;
+            } = {
+                let probe_s = std::time::Instant::now();
+                let r = self.skin_splits(solver, k, &pnts, &skins, &mut mid_sections)?;
+                if std::env::var_os("VARFILLET_PROBE").is_some() {
+                    eprintln!("VFPROBE round={round} skin_splits_ms={:.1}", probe_s.elapsed().as_secs_f64() * 1e3);
+                }
+                r
+            };
             if splits.is_empty() {
                 break built;
             }
@@ -2637,6 +2648,10 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         // each span the samples pass, against the closed-form family of balls through the
         // solved ones about it (`skin_bound`): its stations, its middle and, past a station
         // where the round goes on smoothly, the next span's middle
+        let probe_t0 = std::time::Instant::now();
+        let probe_n = pending.len();
+        let probe_p0 = skin_bound::PROBE_PIECES.load(std::sync::atomic::Ordering::Relaxed);
+        let probe_d0 = skin_bound::PROBE_DECOMP_NS.load(std::sync::atomic::Ordering::Relaxed);
         for (j, at, mid, skin, domain) in pending {
             k.check_cancelled(OP_FLUSH)?;
             let ball = |i: usize| station_balls.get(i).copied().flatten();
@@ -2671,6 +2686,20 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             if bound.is_nan() || above(bound, tol) {
                 splits.push((j, at, mid));
             }
+        }
+        if std::env::var_os("VARFILLET_PROBE").is_some() {
+            eprintln!(
+                "VFPROBE skin_splits stations={} mids_total={} pending={} splits={} bound_ms={:.1} decomp_ms={:.1} pieces={} worst={:e} tol={:e}",
+                pnts.len(),
+                pnts.len().saturating_sub(1),
+                probe_n,
+                splits.len(),
+                probe_t0.elapsed().as_secs_f64() * 1e3,
+                (skin_bound::PROBE_DECOMP_NS.load(std::sync::atomic::Ordering::Relaxed) - probe_d0) as f64 / 1e6,
+                skin_bound::PROBE_PIECES.load(std::sync::atomic::Ordering::Relaxed) - probe_p0,
+                worst,
+                tol
+            );
         }
         // (in span order, as the stations are merged)
         splits.sort_by_key(|(j, ..)| *j);
