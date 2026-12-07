@@ -737,6 +737,11 @@ impl FilletSolver {
         // Use NewtonRaphson to iterate to solution
         let mut solution = ls.solve_it(&guess_t, approx_tol_3d)?;
 
+        let probe_first = (
+            ls.termination_reason(),
+            ls.current_iteration(),
+            ls.guess_unevaluated(),
+        );
         // Try it again and allow the plane to adjust as convergence happens
         if !solution.found {
             ls.evaluator().enfo.set_plane_adjusts(true);
@@ -748,7 +753,8 @@ impl FilletSolver {
             let n = PROBE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if n % 100 == 0 && std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
                 eprintln!(
-                    "VFPROBE newton-fail #{n} step={} t={} c={:?} guess={:?} got={:?} cur_ud={:?} uv={:?} {:?} ivl={:?}",
+                    "VFPROBE newton-fail #{n} first={probe_first:?} second={:?} step={} t={} c={:?} guess={:?} got={:?} cur_ud={:?} uv={:?} {:?} ivl={:?}",
+                    (ls.termination_reason(), ls.current_iteration(), ls.guess_unevaluated()),
                     *step,
                     current.curve_parameter,
                     current.crv_pos(),
