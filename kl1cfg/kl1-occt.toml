@@ -1,0 +1,2 @@
+[env]
+OCCT_CAPI_LIB_DIR = { value = "kl1-occt-empty", relative = true }
