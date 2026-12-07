@@ -208,7 +208,8 @@ impl Profile {
 
 /// Refuse `word` (part of `name`) unless a script can write it as a name.
 fn check_name(word: &str, name: &str) -> Result<(), ProfileError> {
-    let ident = word.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let ident =
+        word.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !ident {
         return Err(ProfileError::BadName { name: name.to_owned() });
     }

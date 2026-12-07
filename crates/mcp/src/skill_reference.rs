@@ -35,7 +35,10 @@ const SKILLS: &[Skill] = &[
         name: "solidcraft-checking",
         files: &[
             ("SKILL.md", Text::Fixed(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-checking/SKILL.md")))),
-            ("reference/porting.md", Text::Fixed(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-checking/reference/porting.md")))),
+            (
+                "reference/porting.md",
+                Text::Fixed(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-checking/reference/porting.md"))),
+            ),
         ],
     },
     Skill {
@@ -62,7 +65,10 @@ const SKILLS: &[Skill] = &[
         name: "solidcraft-reporting",
         files: &[
             ("SKILL.md", Text::Fixed(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-reporting/SKILL.md")))),
-            ("reference/report-template.md", Text::Fixed(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-reporting/reference/report-template.md")))),
+            (
+                "reference/report-template.md",
+                Text::Fixed(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-reporting/reference/report-template.md"))),
+            ),
         ],
     },
     Skill {

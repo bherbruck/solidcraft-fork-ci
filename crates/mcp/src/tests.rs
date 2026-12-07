@@ -1735,10 +1735,70 @@ fn run_script_builds_computed_holes_in_one_call_and_matches_batch() {
     // The same part as a batch: the same volume, from a request the agent had to compute first.
     let mut b = server();
     let batch = bolt_circle_batch();
-    tool(&mut b, "batch", batch.clone());
+    let batch_reply = raw_tool(&mut b, "batch", batch.clone());
+    assert_ne!(batch_reply["result"]["isError"], true, "{batch_reply}");
     assert!(rel(volume(&mut b), v) < 1e-6, "batch {} vs script {v}", volume(&mut b));
-    let (script_bytes, batch_bytes) = (BOLT_CIRCLE_SCRIPT.len(), batch.to_string().len());
-    assert!(script_bytes < batch_bytes, "script {script_bytes} bytes, batch {batch_bytes} bytes");
+    let mut c = server();
+    let script_reply = raw_tool(&mut c, "run_script", json!({"code": BOLT_CIRCLE_SCRIPT}));
+    let text = |r: &Value| r["result"]["content"].as_array().map_or(0, |c| c.iter().map(|b| b["text"].as_str().map_or(0, str::len)).sum::<usize>());
+    let (script_bytes, batch_bytes) = (json!({"code": BOLT_CIRCLE_SCRIPT}).to_string().len(), batch.to_string().len());
+    // Printed for the comparison in docs: `cargo test -p solidcraft-mcp run_script_builds -- --nocapture`.
+    eprintln!(
+        "bolt circle: request batch {batch_bytes} B / run_script {script_bytes} B; reply batch {} B / run_script {} B",
+        text(&batch_reply),
+        text(&script_reply)
+    );
+    assert!(text(&script_reply) < text(&batch_reply), "the script's reply carries its value, not every step's result");
+}
+
+/// A measured loop: thin a plate until it is under a volume budget. A batch can't read a result and
+/// decide, so an agent sends one call per try; a script decides itself, in one call.
+#[test]
+fn run_script_measured_loop_needs_one_call_where_batch_needs_one_per_try() {
+    let code = r#"parameters::add(#{ name: "t", expression: "8 mm" });
+solid::box(#{ length: 60, width: 40, height: "t", corner: [0, 0, 0] });
+let t = 8.0;
+while inspect::measure(#{}).total.volume_mm3 > 7000.0 { t -= 0.5; parameters::change(#{ name: "t", expression: `${t} mm` }); }
+t"#;
+    let mut s = server();
+    let (r, failed) = tool_reply(&mut s, "run_script", json!({"code": code}));
+    assert!(!failed, "{r}");
+    assert_eq!(r["value"], json!(2.5), "{r}");
+    // The same search over batch: the first call builds and measures, then one call per try.
+    let mut b = server();
+    let mut calls = 1;
+    let mut request = 0;
+    let mut reply = 0;
+    let first = json!({"commands": [
+        {"command": "parameters.add", "params": {"name": "t", "expression": "8 mm"}},
+        {"command": "solid.box", "params": {"length": 60, "width": 40, "height": "t", "corner": [0, 0, 0]}},
+        {"command": "measure", "params": {}},
+    ]});
+    request += first.to_string().len();
+    let mut r = raw_tool(&mut b, "batch", first);
+    let mut t = 8.0;
+    loop {
+        let text = r["result"]["content"][0]["text"].as_str().unwrap_or_default().to_owned();
+        reply += text.len();
+        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let v = body["results"].as_array().and_then(|r| r.last()).and_then(|m| m["total"]["volume_mm3"].as_f64()).unwrap_or(0.0);
+        if v <= 7000.0 {
+            break;
+        }
+        t -= 0.5;
+        let next = json!({"commands": [{"command": "parameters.change", "params": {"name": "t", "expression": format!("{t} mm")}}, {"command": "measure", "params": {}}]});
+        request += next.to_string().len();
+        r = raw_tool(&mut b, "batch", next);
+        calls += 1;
+    }
+    assert!((t - 2.5_f64).abs() < 1e-12, "{t}");
+    let script_reply = raw_tool(&mut server(), "run_script", json!({"code": code}));
+    eprintln!(
+        "measured loop: batch {calls} calls, request {request} B, reply {reply} B; run_script 1 call, request {} B, reply {} B",
+        json!({"code": code}).to_string().len(),
+        script_reply["result"]["content"][0]["text"].as_str().map_or(0, str::len)
+    );
+    assert_eq!(calls, 12);
 }
 
 #[test]
@@ -1775,8 +1835,11 @@ fn run_script_failure_puts_the_design_back_and_points_at_the_line() {
     assert_eq!(tool(&mut s, "measure", json!({}))["body_count"], 2);
 
     // Without rollback what ran before the error stays.
-    let (r, failed) =
-        tool_reply(&mut s, "run_script", json!({"rollback": false, "code": "solid::sphere(#{ radius: 3, center: [90, 0, 0] }); throw \"stop here\";"}));
+    let (r, failed) = tool_reply(
+        &mut s,
+        "run_script",
+        json!({"rollback": false, "code": "solid::sphere(#{ radius: 3, center: [90, 0, 0] }); throw \"stop here\";"}),
+    );
     assert!(failed && r["rolled_back"] == false && r["error"]["type"] == "runtime", "{r}");
     assert_eq!(tool(&mut s, "measure", json!({}))["body_count"], 3);
     // A parameter the command doesn't take is refused as a batch step is.

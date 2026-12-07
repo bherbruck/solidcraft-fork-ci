@@ -113,7 +113,8 @@ pub fn profile(limits: Limits, run: RunCommand) -> Profile {
                 return Err(HostError::Command { command: spec.id.to_owned(), error: Json::String(format!("`{}` {why}", spec.id)) });
             }
             let id = spec.id;
-            run(id, params_of(args.get(1..).unwrap_or_default())).map_err(|error| HostError::Command { command: id.to_owned(), error: Json::String(error) })
+            run(id, params_of(args.get(1..).unwrap_or_default()))
+                .map_err(|error| HostError::Command { command: id.to_owned(), error: Json::String(error) })
         });
     }
     profile

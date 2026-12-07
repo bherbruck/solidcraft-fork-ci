@@ -679,14 +679,16 @@ fn insert_into(module: &mut Module, path: &[String], invoke: Invoke) {
         [] => {}
         [name] => {
             let none = invoke.clone();
-            FuncRegistration::new(name.clone()).in_internal_namespace().with_purity(false).with_volatility(true).set_into_module(
-                module,
-                move || -> Result<Dynamic, Box<EvalAltResult>> { none(&[]) },
-            );
-            FuncRegistration::new(name.clone()).in_internal_namespace().with_purity(false).with_volatility(true).set_into_module(
-                module,
-                move |a: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> { invoke(&[&a]) },
-            );
+            FuncRegistration::new(name.clone())
+                .in_internal_namespace()
+                .with_purity(false)
+                .with_volatility(true)
+                .set_into_module(module, move || -> Result<Dynamic, Box<EvalAltResult>> { none(&[]) });
+            FuncRegistration::new(name.clone())
+                .in_internal_namespace()
+                .with_purity(false)
+                .with_volatility(true)
+                .set_into_module(module, move |a: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> { invoke(&[&a]) });
         }
         [first, rest @ ..] => {
             let mut sub = match module.get_sub_module(first) {
