@@ -108,6 +108,9 @@ pub use solidcraft_math::Seg2Geom;
 pub use solidcraft_math::Similarity2;
 pub use solidcraft_math::UnitVec3;
 pub use solidcraft_math::Vec2Geom;
+/// Deterministic transcendental maths (the same bits on every machine), for app code such as
+/// the script runtime's `sin` and `cos`.
+pub use cad_geom::det;
 pub use solidcraft_math::Vec3Geom;
 pub use solidcraft_math::bezier;
 pub use solidcraft_math::regions_apart;
