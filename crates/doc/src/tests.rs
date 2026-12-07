@@ -857,6 +857,31 @@ fn warnings_quote_long_names_by_their_ends() {
 
 /// A saved model whose feature warning is longer than 65,536 characters is still taken on open
 /// (#8541): Save writes it, so Open reads it.
+/// A model shown at once from a file that left early states out ([`Model::adopt_at_once`]):
+/// nothing is evaluated, the final state is the saved one, it is current until the document
+/// changes, keeps nothing as saved, and the next evaluation works out what was left out.
+#[test]
+fn a_model_taken_at_once_is_current_until_the_document_changes() {
+    let (doc, _) = plate_doc();
+    let mut m = Model::new();
+    m.evaluate(&doc);
+    let mut saved = m.saved(&doc).unwrap();
+    let features = saved.records["features"].as_array_mut().unwrap();
+    let last = features.len() - 1;
+    for f in features.iter_mut().take(last) {
+        f.as_object_mut().unwrap().remove("state");
+    }
+    let mut shown = Model::adopt_at_once(&doc, &saved).unwrap();
+    assert_eq!(shown.last_recomputed, 0);
+    assert!(shown.has_unkept());
+    assert_eq!(shown.state().bodies.len(), m.state().bodies.len());
+    assert!(shown.is_current(&doc), "current until the document changes");
+    assert!(shown.saved(&doc).is_none(), "nothing kept of a model that left states out");
+    shown.evaluate(&doc);
+    assert!(!shown.has_unkept());
+    assert!(shown.saved(&doc).is_some());
+}
+
 #[test]
 fn a_saved_model_with_a_long_warning_is_adopted() {
     let (doc, _) = plate_doc();

@@ -7688,8 +7688,9 @@ Shape { geometry Box { size 2 2 2 } }",
         std::fs::write(&path, bytes).unwrap();
         let mut opened = windowed();
         opened.execute("doc.open", &json!({"path": path})).unwrap();
+        assert!(opened.model.has_unkept(), "taken at once: recomputed {}", opened.model.recomputed);
+        assert!(opened.rechecking() && !opened.read_only && !opened.is_dirty());
         assert_eq!(opened.model.recomputed, 0, "nothing is evaluated before it shows");
-        assert!(opened.model.has_unkept() && opened.rechecking() && !opened.read_only && !opened.is_dirty());
         assert_eq!(volumes(&opened), volumes(&s), "the final state, as saved");
         assert!(opened.settle_recheck(true).is_empty());
         assert!(!opened.model.has_unkept() && !opened.is_dirty());
