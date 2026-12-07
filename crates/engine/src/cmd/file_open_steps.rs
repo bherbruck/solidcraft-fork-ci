@@ -103,7 +103,8 @@ impl OpenSteps {
                 },
             );
         // A kept model was kept only where the rebuild matched the stale model: nothing to compare.
-        let stale = file_stale.filter(|_| !file.signed && !reused);
+        // Nor with a model saved while its checks ran ([`solidcraft_doc::SavedModel::is_unchecked`]).
+        let stale = file_stale.filter(|m| !file.signed && !reused && !m.is_unchecked());
         let linked_bodies = !std::mem::take(&mut doc.linked_bodies_left_out);
         // What `Session::opened` does before it evaluates.
         solidcraft_io::vfs::install_checks();
@@ -121,6 +122,13 @@ impl OpenSteps {
                 .or(taken.as_ref())
                 .filter(|_| solidcraft_geom::env::var_os("NO_MODEL_CACHE").is_none())
                 .and_then(|model| Model::adopt_from_another_build(&doc, model).ok())
+                .filter(|model| model.validation() == validation && model.heals() == solidcraft_kernel::heals_tolerance_defects())
+        } else if !super::rebuild_first(&doc) {
+            // This build's model, shown at once: what the file left out is rebuilt beside it.
+            saved
+                .as_ref()
+                .filter(|_| solidcraft_geom::env::var_os("NO_MODEL_CACHE").is_none())
+                .and_then(|model| Model::adopt_at_once(&doc, model).map_err(|e| log::info!("the saved model is not used: {e}")).ok())
                 .filter(|model| model.validation() == validation && model.heals() == solidcraft_kernel::heals_tolerance_defects())
         } else {
             Session::saved_model(&doc, saved.as_ref()).filter(|model| model.validation() == validation)
@@ -214,16 +222,17 @@ impl OpenSteps {
             // `Session::opened` keeps.
             self.model.evaluate_shared(&self.doc);
         }
+        let rebuild = (self.taken.is_some() || self.kept_stale || self.model.has_unkept()) && !evaluated;
         let opened = Session { linked_bodies: self.linked_bodies, ..Session::with_model(self.doc, self.visibility, self.model) }
             .located_with(Some(&self.path), self.checked.chain.clone());
         let keep = self.kept.filter(|_| evaluated).and_then(|kept| kept.prepare(&opened));
-        let rebuild = (self.taken.is_some() || self.kept_stale) && !evaluated;
         let reply = opened_design(s, opened, &self.path, self.read_only, self.disk, self.checked, self.linked, self.stale.as_ref())?;
         if let Some(keep) = keep {
             keep.write(s);
         }
         if rebuild {
-            s.recheck = super::super::open_saved_model::Recheck::start(s.doc.clone(), self.taken, s.model.state(), s.validation());
+            let saved = self.taken.filter(|m| !m.is_unchecked());
+            s.recheck = super::super::open_saved_model::Recheck::start(s.doc.clone(), saved, s.model.state(), s.validation());
         }
         Ok(reply)
     }

@@ -2526,7 +2526,22 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         },
         None => (None, Some(doc)),
     };
-    let rebuild = leapt.is_some();
+    let from_another = leapt.is_some();
+    // A model this build saved without every state (a cache too big for the file keeps fewer,
+    // #3220) is shown at once in a window too: the rebuild beside it evaluates what it left out.
+    let (leapt, doc) = match (leapt, doc) {
+        (None, Some(doc)) if windowed && !rebuild_first(&doc) => {
+            match file.model.as_ref().or_else(|| kept.as_ref().filter(|k| k.current).and_then(|k| k.model.as_ref())) {
+                Some(model) => match Session::opened_at_once(doc, model, s.validation()) {
+                    Ok(session) => (Some(session), None),
+                    Err(doc) => (None, Some(*doc)),
+                },
+                None => (None, Some(doc)),
+            }
+        }
+        other => other,
+    };
+    let rebuild = leapt.as_ref().is_some_and(|session| from_another || session.model.has_unkept());
     let opened = match (leapt, doc) {
         (Some(session), _) => session,
         (None, Some(doc)) => {
@@ -2550,15 +2565,22 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     // compare again. A model taken as it is is compared when its rebuild ends
     // ([`Session::settle_recheck`]).
     let compare = !rebuild && !kept_current;
-    let reply = opened_design(s, opened, path, read_only, disk, checked, linked, file.stale.as_ref().filter(|_| compare))?;
+    let reply = opened_design(s, opened, path, read_only, disk, checked, linked, file.stale.as_ref().filter(|m| compare && !m.is_unchecked()))?;
     if let Some(keep) = keep {
         keep.write(s);
     }
     if rebuild {
-        let saved = if from_file { file.stale } else { None };
+        // A model saved while its checks ran is no model to keep a body as.
+        let saved = if from_file { file.stale.filter(|m| !m.is_unchecked()) } else { None };
         s.recheck = super::open_saved_model::Recheck::start(s.doc.clone(), saved, s.model.state(), s.validation());
     }
     Ok(reply)
+}
+
+/// Whether opening `doc` evaluates it before it shows it, whatever model it keeps: what
+/// [`stale_model_taken`] does not take.
+pub(super) fn rebuild_first(doc: &Document) -> bool {
+    !stale_model_taken(doc)
 }
 
 /// Whether a window opens the design `doc` from the model another build computed for it (its
@@ -4076,14 +4098,16 @@ fn rolled_back_feature_needs_body_names(f: &solidcraft_doc::Feature) -> bool {
 
 /// The evaluated model a save keeps, so opening need not rebuild it: only the finished evaluation
 /// of `design`, the document saved (no sketch being edited, no uncaptured moves; valid features
-/// are still kept when another feature has an error, #18815), and none while an import's SMLib
-/// check of its parts still runs: the save does not wait for it
-/// ([`solidcraft_doc::Model::saved_if_checked`], #20133).
+/// are still kept when another feature has an error, #18815). While an import's SMLib check of
+/// its parts or a feature's check still runs, the save does not wait for it (#20133): it keeps
+/// the model as it stands, marked unchecked, which no build takes as the design's model but a
+/// window shows at once while it rebuilds the design
+/// ([`solidcraft_doc::Model::saved_unchecked`]).
 fn saved_geometry(s: &Session, design: &Document) -> Option<solidcraft_doc::SavedModel> {
     if s.active_sketch.is_some() || !s.pending_moves.is_empty() || s.model.state().bodies.is_empty() {
         return None;
     }
-    s.model.saved_if_checked(design)
+    s.model.saved_if_checked(design).or_else(|| s.model.saved_unchecked(design))
 }
 
 /// [`saved_geometry`] without waiting for the imports' checks ([`solidcraft_doc::Model::saved_now`]).
@@ -7642,6 +7666,95 @@ Shape { geometry Box { size 2 2 2 } }",
         let path = dir.join(name);
         std::fs::write(&path, out.into_inner()).unwrap();
         path
+    }
+
+    /// A design whose file keeps this build's model without every state (a cache too big for the
+    /// file keeps fewer, #3220) opens in a window at once, ready to edit, showing the final state
+    /// the file always keeps: the features it left out are evaluated by the rebuild beside the
+    /// window, not before the design shows. A save waits for that rebuild. A script's open
+    /// evaluates them first, as before.
+    #[test]
+    fn a_design_saved_with_fewer_states_opens_at_once_in_a_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let windowed = || Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": 30})).unwrap();
+        s.execute("solid.fillet", &json!({"edges": [[10, 10, 30]], "radius": 2})).unwrap();
+        let mut saved = s.model.saved(&s.doc).unwrap();
+        // As a thinned file keeps it: the box's state left out, the final state kept.
+        saved.records["features"][0].as_object_mut().unwrap().remove("state");
+        let bytes = solidcraft_io::write_design_container_with_cache(&s.doc, solidcraft_io::DesignCompression::Fast, None, Some(&saved)).unwrap();
+        let path = dir.path().join("thinned.sc");
+        std::fs::write(&path, bytes).unwrap();
+        let mut opened = windowed();
+        opened.execute("doc.open", &json!({"path": path})).unwrap();
+        assert_eq!(opened.model.recomputed, 0, "nothing is evaluated before it shows");
+        assert!(opened.model.has_unkept() && opened.rechecking() && !opened.read_only && !opened.is_dirty());
+        assert_eq!(volumes(&opened), volumes(&s), "the final state, as saved");
+        assert!(opened.settle_recheck(true).is_empty());
+        assert!(!opened.model.has_unkept() && !opened.is_dirty());
+        assert_eq!(volumes(&opened), volumes(&s));
+        // The stepped open does the same.
+        let mut steps = super::open_steps::OpenSteps::start(&json!({"path": path}), solidcraft_kernel::Validation::default()).unwrap().unwrap();
+        assert!(steps.done());
+        let mut stepped = Session::default();
+        steps.finish(&mut stepped).unwrap();
+        assert_eq!(stepped.model.recomputed, 0);
+        assert!(stepped.rechecking());
+        // An edit before the rebuild lands evaluates what the file left out with it.
+        stepped.execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [0, 0, 30], "operation": "join"})).unwrap();
+        assert!(!stepped.model.has_unkept());
+        assert_eq!(stepped.model.state().bodies.len(), 1);
+        // A save while it rebuilds waits for it, and keeps the whole model.
+        let mut saving = windowed();
+        saving.execute("doc.open", &json!({"path": path})).unwrap();
+        let again = dir.path().join("again.sc");
+        saving.execute("file.save_as", &json!({"path": again})).unwrap();
+        assert!(!saving.rechecking());
+        let reread = solidcraft_io::read_design_file_once(&again.to_string_lossy(), None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+        assert!(reread.model.is_some_and(|m| m.records["features"][0].get("state").is_some()), "every state, as this build computed them");
+        // Without a window, the open evaluates the box first.
+        let mut scripted = Session::default();
+        scripted.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        assert!(scripted.model.recomputed > 0 && !scripted.rechecking() && !scripted.model.has_unkept());
+    }
+
+    /// A model saved while the checks of its features ran ([`solidcraft_doc::Model::saved_unchecked`])
+    /// is written as another build's: no build takes it as the design's model, so a script's open
+    /// evaluates the design, while a window shows it at once and rebuilds the design beside
+    /// itself. The rebuild is never compared with it: a body the checks would have changed is
+    /// not kept as it was saved.
+    #[test]
+    fn a_model_saved_while_its_checks_ran_opens_at_once_in_a_window_and_is_never_kept_as_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let windowed = || Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": 30})).unwrap();
+        s.execute("solid.fillet", &json!({"edges": [[10, 10, 30]], "radius": 2})).unwrap();
+        assert!(s.model.saved_unchecked(&s.doc).is_none(), "no check runs: the model is saved as checked");
+        // The bodies as shown before a check ended: 40 tall.
+        let mut other = Session::default();
+        other.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": 40})).unwrap();
+        other.execute("solid.fillet", &json!({"edges": [[10, 10, 40]], "radius": 2})).unwrap();
+        let mut unchecked = s.model.saved(&s.doc).unwrap();
+        unchecked.bodies = other.model.saved(&other.doc).unwrap().bodies;
+        unchecked.records["unchecked"] = json!(true);
+        let bytes = solidcraft_io::write_design_container_with_cache(&s.doc, solidcraft_io::DesignCompression::Fast, None, Some(&unchecked)).unwrap();
+        let path = dir.path().join("unchecked.sc");
+        std::fs::write(&path, bytes).unwrap();
+        let file = solidcraft_io::read_design_file_once(&path.to_string_lossy(), None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+        assert!(file.model.is_none() && file.stale.as_ref().is_some_and(solidcraft_doc::SavedModel::is_unchecked), "read as another build's");
+        let mut scripted = Session::default();
+        scripted.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        assert!(scripted.model.recomputed > 0 && !scripted.rechecking());
+        assert_eq!(scripted.doc.features.len(), 2, "nothing is kept as saved");
+        let mut opened = windowed();
+        opened.execute("doc.open", &json!({"path": path})).unwrap();
+        assert_eq!(opened.model.recomputed, 0);
+        assert_eq!(volumes(&opened), volumes(&other), "shown as saved at once");
+        assert!(opened.settle_recheck(true).is_empty(), "never compared");
+        assert_eq!(opened.doc.features.len(), 2);
+        assert_eq!(volumes(&opened), volumes(&s), "this build's model once rebuilt");
     }
 
     fn volumes(s: &Session) -> Vec<(String, f64)> {

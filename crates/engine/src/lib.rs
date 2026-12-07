@@ -2150,9 +2150,31 @@ impl Session {
     /// when the model cannot be taken (other features, another check mode or heal preference,
     /// or `SOLIDCRAFT_NO_MODEL_CACHE`).
     pub(crate) fn opened_from_another_build(
+        doc: Document,
+        saved: &solidcraft_doc::SavedModel,
+        validation: solidcraft_kernel::Validation,
+    ) -> std::result::Result<Self, Box<Document>> {
+        Self::opened_taking(doc, saved, validation, solidcraft_doc::Model::adopt_from_another_build)
+    }
+
+    /// A session on `doc` whose model is the one this build saved for it (`saved`), taken at
+    /// once ([`solidcraft_doc::Model::adopt_at_once`]): the features whose state the file left
+    /// out are not evaluated, and the window rebuilds the design beside itself when any are
+    /// ([`solidcraft_doc::Model::has_unkept`]). Gives `doc` back as
+    /// [`Self::opened_from_another_build`] does.
+    pub(crate) fn opened_at_once(
+        doc: Document,
+        saved: &solidcraft_doc::SavedModel,
+        validation: solidcraft_kernel::Validation,
+    ) -> std::result::Result<Self, Box<Document>> {
+        Self::opened_taking(doc, saved, validation, solidcraft_doc::Model::adopt_at_once)
+    }
+
+    fn opened_taking(
         mut doc: Document,
         saved: &solidcraft_doc::SavedModel,
         validation: solidcraft_kernel::Validation,
+        adopt: fn(&Document, &solidcraft_doc::SavedModel) -> solidcraft_doc::Result<Model>,
     ) -> std::result::Result<Self, Box<Document>> {
         if solidcraft_geom::env::var_os("NO_MODEL_CACHE").is_some() {
             return Err(Box::new(doc));
@@ -2161,8 +2183,8 @@ impl Session {
         let visibility = std::mem::take(&mut doc.visibility);
         let linked_bodies = !std::mem::take(&mut doc.linked_bodies_left_out);
         let doc = Arc::new(doc);
-        let model = solidcraft_doc::Model::adopt_from_another_build(&doc, saved)
-            .map_err(|e| log::info!("another build's model is not taken: {e}"))
+        let model = adopt(&doc, saved)
+            .map_err(|e| log::info!("the saved model is not taken: {e}"))
             .ok()
             .filter(|model| model.validation() == validation && model.heals() == solidcraft_kernel::heals_tolerance_defects());
         match model {
