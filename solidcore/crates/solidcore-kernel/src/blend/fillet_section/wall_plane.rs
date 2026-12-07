@@ -283,8 +283,7 @@ impl ClosedForm {
             return Ok(None);
         };
         let ey = plane.n.cross(ex);
-        let (Some(&b0), Some(&s_p), Some(&s_w)) =
-            (wall.base.first(), sides.get(ip), sides.get(iw))
+        let (Some(&b0), Some(&s_p), Some(&s_w)) = (wall.base.first(), sides.get(ip), sides.get(iw))
         else {
             return Ok(None);
         };
@@ -575,11 +574,7 @@ pub fn wall_and_plane_round(
     // the net against the definition at the middles of a few spans spread over it: within
     // its bound (a check of the closed form's reading of the faces, not its proof)
     let step = (s_knots.len() / DEFINITION_CHECKS).max(1);
-    for (&sa, &sb) in s_knots
-        .iter()
-        .zip(s_knots.iter().skip(1))
-        .step_by(step)
-    {
+    for (&sa, &sb) in s_knots.iter().zip(s_knots.iter().skip(1)).step_by(step) {
         let s = 0.5 * (sa + sb);
         for v in [0.5, 1.0] {
             let Ok(exact) = super::definition::evaluate_definition(k, &blend, s, v, 0, 0, false)
@@ -611,6 +606,11 @@ pub fn wall_and_plane_round(
     *uv1 = u1;
     *center = new_centre;
     Ok(Some(Surface::from(blend)))
+}
+
+/// Whether `x` is above zero (false for NaN).
+fn positive(x: f64) -> bool {
+    x.partial_cmp(&0.0) == Some(core::cmp::Ordering::Greater)
 }
 
 /// How far, relative to the profile's size, the leader may be from the wall's profile at
@@ -660,7 +660,7 @@ pub(super) fn closed_form_distance(
         || def.law.is_some()
         || def.chamfer.is_some()
         || def.offsets[0] != def.offsets[1]
-        || !(bound > 0.0)
+        || !positive(bound)
     {
         return Ok(None);
     }
@@ -710,7 +710,7 @@ pub(super) fn closed_form_distance(
         return Ok(None);
     };
     let (la, lb, ta, tb) = (l_first.a, l_last.b, p_first.a, p_last.b);
-    if !(lb > la && tb > ta) {
+    if !(positive(lb - la) && positive(tb - ta)) {
         return Ok(None);
     }
     let to_t = |s: f64| ta + (s - la) * (tb - ta) / (lb - la);
@@ -732,7 +732,7 @@ pub(super) fn closed_form_distance(
             ((ub - pc.a) / span).clamp(0.0, 1.0),
         );
         for (p, q) in cut.iter().zip(&lp.cps) {
-            apart = apart.max((p.x - q.x).hypot(p.y - q.y));
+            apart = apart.max(crate::math::det::hypot(p.x - q.x, p.y - q.y));
         }
     }
     if apart > LEADER_REL * size {
@@ -753,7 +753,7 @@ pub(super) fn closed_form_distance(
     for piece in &net_pieces {
         k.check_cancelled("blend::fillet_section::wall_plane")?;
         let ([s0, s1], [t0, t1]) = (piece.s, piece.t);
-        if !(s1 > s0 && t1 > t0 && t0.is_finite() && t1.is_finite()) {
+        if !(positive(s1 - s0) && positive(t1 - t0) && t0.is_finite() && t1.is_finite()) {
             return Ok(None);
         }
         let mid = 0.5 * (s0 + s1);
@@ -778,7 +778,7 @@ pub(super) fn closed_form_distance(
             let Some(&(p, w)) = whole.get(jf) else {
                 return Ok(None);
             };
-            if !(w > 0.0) {
+            if !positive(w) {
                 return Ok(None);
             }
             free.push(p * (1.0 / w));
@@ -799,7 +799,10 @@ pub(super) fn closed_form_distance(
                     } else {
                         cf.at(e, 0.0)
                     };
-                    (x * arc_w[j], arc_w[j])
+                    {
+                        let w = arc_w.get(j).copied().unwrap_or(f64::NAN);
+                        (x * w, w)
+                    }
                 })
                 .collect();
             if t0 == 0.0 && t1 == 1.0 {
@@ -818,7 +821,7 @@ pub(super) fn closed_form_distance(
             let reach = flat
                 .iter()
                 .fold(0.0_f64, |m, &(p, w)| m.max(p.length() / w));
-            if !(w_min > 0.0) {
+            if !positive(w_min) {
                 return Ok(None);
             }
             dist += rounding * (2.0 + reach) / w_min;
@@ -836,7 +839,7 @@ pub(super) fn closed_form_distance(
             m.max((x - cf.plane.o).dot(cf.plane.n).abs())
         });
         let target = (bound - dist - shift - floor) / share - height;
-        if !(target > 0.0) {
+        if !positive(target) {
             return Ok(None);
         }
         let fz: Vec<Point2> = free.iter().map(|&x| cf.to2(x)).collect();
@@ -844,7 +847,7 @@ pub(super) fn closed_form_distance(
             return Ok(None);
         };
         let total = dist + share * (cert + height) + shift + floor;
-        if !(total <= bound) {
+        if total.partial_cmp(&bound) == Some(core::cmp::Ordering::Greater) || total.is_nan() {
             return Ok(None);
         }
         achieved = achieved.max(total);
@@ -858,26 +861,29 @@ pub(super) fn closed_form_distance(
             return Ok(None);
         };
         let (vx, vy) = (p.x - q.x, p.y - q.y);
-        let len = vx.hypot(vy);
-        if !(len > 0.0) {
+        let len = crate::math::det::hypot(vx, vy);
+        if !positive(len) {
             return Ok(None);
         }
         let o = Point2::new(p.x + cf.d * vy / len, p.y - cf.d * vx / len);
-        let rows = {
-            let mut r = [cf.at(p, cf.h), cf.at(p, 0.0), cf.at(p, 0.0)];
-            r[jf] = cf.at(o, 0.0);
-            r[jw] = cf.at(p, cf.h);
-            r
+        let (foot_w, corner, foot_p) = (cf.at(p, cf.h), cf.at(p, 0.0), cf.at(o, 0.0));
+        let rows = if jf == 0 {
+            [foot_p, corner, foot_w]
+        } else {
+            [foot_w, corner, foot_p]
         };
-        let expect = (rows[0] * 0.25 + rows[1] * (0.5 * c) + rows[2] * 0.25)
-            * (1.0 / (0.5 + 0.5 * c));
+        let expect =
+            (rows[0] * 0.25 + rows[1] * (0.5 * c) + rows[2] * 0.25) * (1.0 / (0.5 + 0.5 * c));
         let Ok(at) = super::definition::evaluate_definition(k, pb, s, 0.5, 0, 0, false) else {
             return Ok(None);
         };
         let Some(e) = at.first().and_then(|r| r.first()).copied() else {
             return Ok(None);
         };
-        if !((e - expect).length() <= bound) {
+        if !matches!(
+            (e - expect).length().partial_cmp(&bound),
+            Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal)
+        ) {
             return Ok(None);
         }
     }
@@ -943,9 +949,8 @@ mod tests {
         })
         .unwrap();
         let plane = Surface::from(Plane::from_normal(Point3::new(0.0, 0.0, 0.0), Vec3::Z));
-        let at_z = |z: f64| -> Vec<Point3> {
-            pts.iter().map(|&(x, y)| Point3::new(x, y, z)).collect()
-        };
+        let at_z =
+            |z: f64| -> Vec<Point3> { pts.iter().map(|&(x, y)| Point3::new(x, y, z)).collect() };
         // the traced rails on [0, 1]: the wall's at the centre's height, the plane's in it
         let unit_knots: Vec<f64> = knots.iter().map(|t| t / 6.0).collect();
         let rail_w = curve(3, &at_z(-1.0), &unit_knots, &mults);
