@@ -748,12 +748,16 @@ impl FilletSolver {
             let n = PROBE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if n % 100 == 0 && std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
                 eprintln!(
-                    "VFPROBE newton-fail #{n} step={} t={} guess={:?} got={:?} cur_ud={:?}",
+                    "VFPROBE newton-fail #{n} step={} t={} c={:?} guess={:?} got={:?} cur_ud={:?} uv={:?} {:?} ivl={:?}",
                     *step,
                     current.curve_parameter,
+                    current.crv_pos(),
                     guess_t,
                     solution.x,
-                    &current.user_doubles[..2]
+                    &current.user_doubles[..2],
+                    current.uv_pos(SrfIndex::First),
+                    current.uv_pos(SrfIndex::Second),
+                    intervals
                 );
             }
         }

@@ -1364,6 +1364,17 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
     start: TsectId,
     curves_3d: &[Curve],
 ) -> Result<()> {
+    if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
+        if let Ok(p) = v.intersector().point(start) {
+            eprintln!(
+                "VFPROBE trace start t={} c={:?} ud={:?} doms={:?}",
+                p.curve_parameter,
+                p.crv_pos(),
+                &p.user_doubles[..2],
+                v.intersector().uv_domains
+            );
+        }
+    }
     // scale tolerances by UV domain size
     let uv_tol = [
         EFF_ZERO * (1.0 + v.intersector().uv_domains[0].max_dimension()),
