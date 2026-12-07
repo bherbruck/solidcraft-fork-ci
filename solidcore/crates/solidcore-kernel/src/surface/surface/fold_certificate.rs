@@ -250,6 +250,7 @@ pub fn certify_no_fold(
     natural: &Extent2d,
     domain: &Extent2d,
 ) -> Result<FoldCertificate> {
+    let _audit = crate::once_audit::enter("surface.certify_no_fold", &[s, natural, domain]);
     Ok(
         crate::error::native_failure(dispatch(k, s, natural, domain))?.unwrap_or_else(|| {
             FoldCertificate::NotProved {

@@ -591,6 +591,7 @@ fn check_brep_counted(
     level: CheckLevel,
     scope: ValidityScope,
 ) -> Result<(BrepCheck, usize)> {
+    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_key(&format!("check.check_brep (whole body, {level:?})"), crate::once_audit::body_key(b))).flatten();
     let naming = b.naming();
     if naming == NamingScheme::Unknown {
         return Err(SolidError::invalid_input(

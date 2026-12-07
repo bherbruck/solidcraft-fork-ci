@@ -546,6 +546,7 @@ impl ExactRound {
     /// Reading a record with the setting off takes the stated bound without this
     /// ([`super::convert::definition_surface`], §4.7).
     pub fn recertify(&self, k: &Kernel, net: &Surface) -> Result<f64> {
+    let _audit = crate::once_audit::enter("blend.exact.recertify", &[self, net]);
         if self.class == ExactClass::Circle {
             self.supports_distance(k, net)?;
             return Ok(0.0);

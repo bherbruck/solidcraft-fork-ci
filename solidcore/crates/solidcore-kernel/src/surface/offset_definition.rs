@@ -745,6 +745,7 @@ fn proved_net_bound(
     map: &OffsetMap,
     d: f64,
 ) -> Result<f64> {
+    let _audit = crate::once_audit::enter("offset.proved_net_bound (recertify/sheet_bound)", &[base, net, map, &d]);
     let no_form = || SolidError::invalid_input(OP, "a net without a NURBS form");
     let base = as_b_spline(k, base)?
         .ok_or_else(|| SolidError::invalid_input(OP, "an offset's base has a NURBS form"))?;

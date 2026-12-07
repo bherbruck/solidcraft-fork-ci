@@ -977,6 +977,7 @@ pub fn calc_max_edge_face_gap(
     eu: EdgeuseId,
     cache: bool,
 ) -> Result<EdgeFaceGap> {
+    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed("gap.calc_max_edge_face_gap", &[&b.edgeuse(eu).ok().and_then(|r| r.edge).and_then(|e| crate::topology::edge::curve(b, e).ok().flatten().cloned()), &crate::topology::face::p2::edgeuse_surface_copy(b, eu).ok().flatten(), &b.edgeuse(eu).ok().and_then(|r| r.uv_trim_curve.clone())], &[&cache])).flatten();
     // init output
     let out = EdgeFaceGap::new();
 

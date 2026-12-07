@@ -702,6 +702,7 @@ impl SectionBlendDefinition {
     ///
     /// `InvalidInput` naming what fails; those of the rebuild.
     pub fn recertify(&self, net: &Surface) -> Result<f64> {
+    let _audit = crate::once_audit::enter("sweep.section_blend.recertify", &[self, net]);
         let refuse = |why| SolidError::invalid_input(OP_RECERTIFY, why);
         let SurfaceKind::BSpline(form) = net.kind() else {
             return Err(refuse("a section blend's net is a B-spline surface"));

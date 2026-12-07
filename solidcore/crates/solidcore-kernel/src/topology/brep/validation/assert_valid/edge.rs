@@ -318,6 +318,7 @@ fn edge_curve_check(
     e: EdgeId,
     ends: Option<&EdgeEnds>,
 ) -> Result<bool> {
+    let _audit = crate::once_audit::on().then(|| { let r = b.edge(e).ok(); crate::once_audit::enter_mixed("check.edge_curve_check", &[&r.and_then(|x| x.curve.as_ref()), &r.map(|x| x.interval)], &[]) }).flatten();
     let level = cx.rep.level;
     let computed;
     let ends = if let Some(ends) = ends {

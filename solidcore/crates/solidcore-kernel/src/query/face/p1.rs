@@ -737,6 +737,7 @@ pub fn proved_bounding_box(
     f: FaceId,
     scratch: &mut Option<Brep>,
 ) -> Result<Option<Extent3d>> {
+    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed("face.proved_bounding_box", &[&crate::topology::face::p2::surface(b, f).ok().flatten()], &[])).flatten();
     // a box is only ever a saving: every failure but a cancellation gives none
     let Some(Some(surface)) = probe(fp2::surface(b, f))? else {
         return Ok(None);

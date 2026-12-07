@@ -4408,6 +4408,7 @@ fn trim_deviation_bound_with(
     budget: Option<usize>,
     any_within_enough: bool,
 ) -> Result<Option<f64>> {
+    let _audit = crate::once_audit::on().then(|| { let pair = trim_pair_surface(b, eu).ok().flatten(); let ec = pair.as_ref().and_then(|(e, _)| b.edge(*e).ok()); crate::once_audit::enter_mixed("trim.trim_deviation_bound", &[trim, &ec.and_then(|r| r.curve.as_ref()), &ec.map(|r| r.interval), &pair.as_ref().map(|(_, s)| s.clone())], &[&fit, &[enough, over], &budget]) }).flatten();
     let Some((e, surface)) = trim_pair_surface(b, eu)? else {
         return Ok(None);
     };

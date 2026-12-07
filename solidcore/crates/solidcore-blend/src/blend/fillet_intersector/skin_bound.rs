@@ -986,6 +986,7 @@ pub(super) fn span_bound(
     bi: &Binomials,
     proved: &mut SpanProofs,
 ) -> Result<f64> {
+    let _audit = solidcore_kernel::once_audit::enter("fillet.skin span_bound (T-5031)", &[skin, family, &u, &v, &tol]);
     let [u0, u1] = u;
     let [v0, v1] = v;
     let rect = Extent2d::from_bounds(u0, v0, u1, v1);

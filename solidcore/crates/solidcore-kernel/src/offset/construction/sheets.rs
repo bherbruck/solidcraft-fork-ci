@@ -2325,6 +2325,7 @@ fn prove_offset_net_bound(
     map: [AxisMap; 2],
     d: f64,
 ) -> Result<f64> {
+    let _audit = crate::once_audit::enter("offset.offset_net_bound", &[s, g, &map, &d]);
     if !(d.is_finite() && d != 0.0) {
         return Err(invalid("an offset distance is finite and not zero"));
     }
@@ -2420,6 +2421,7 @@ fn include_patch_bound(worst: f64, whole: f64, quarters: impl FnOnce() -> f64) -
 /// in [`MAX_ROUNDS`] rounds or [`MAX_SPANS`] spans (a pole, or a fold the regularity
 /// test let through).
 pub fn certified_offset(k: &Kernel, s: &Nurb, d: f64, tol: f64) -> Result<CertifiedOffset> {
+    let _audit = crate::once_audit::enter("offset.certified_offset", &[s, &d, &tol]);
     offset_net(k, s, d, tol, Judge::Proved)
 }
 
@@ -3380,6 +3382,7 @@ pub fn certify_regular_on(
     face: &dyn FaceRegion,
     least: Option<f64>,
 ) -> Result<Regularity> {
+    let _audit = crate::once_audit::enter("offset.certify_regular_on (fold check)", &[s, &d, &uv_box, &least]);
     let b = Binomials::new();
     let keep = face.needs_reach();
     let mut region = Vec::new();
@@ -3629,6 +3632,7 @@ pub fn check_reach(d: f64, resolution: f64) -> Result<()> {
 /// [`SolidError::InvalidInput`] for a distance that is not finite; those of the Bezier
 /// decomposition.
 pub fn least_wall(s: &Nurb, d: f64, uv_box: Option<[f64; 4]>) -> Result<Option<f64>> {
+    let _audit = crate::once_audit::enter("offset.least_wall (fold check)", &[s, &d, &uv_box]);
     if !d.is_finite() {
         return Err(invalid("a distance or resolution that is not finite"));
     }

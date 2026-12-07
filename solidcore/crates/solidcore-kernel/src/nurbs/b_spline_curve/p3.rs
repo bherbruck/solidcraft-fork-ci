@@ -525,6 +525,7 @@ fn global_property_analysis_run(
     property: CurveProperty,
     min_sep: f64,
 ) -> Result<(bool, Vec<SolutionEnd>)> {
+    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed(&format!("check.curve_property {property:?} (kink/speed search)"), &[curve, domain], &[&min_sep])).flatten();
     crate::profile::profile_scope!(k, "nurbs::b_spline_curve::property_analysis");
     let property = match property {
         CurveProperty::MinimizeFirstDerivative => CurvePropertyType::MinimizeFirstDerivative,

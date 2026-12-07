@@ -1132,6 +1132,7 @@ impl CornerDefinition {
     ///
     /// `InvalidInput` naming what fails; those of the checks' evaluations.
     pub fn recertify(&self, k: &Kernel, net: &Surface) -> Result<f64> {
+    let _audit = crate::once_audit::enter("blend.corner.recertify", &[self, net]);
         match self {
             Self::Ball(d) => d.recertify(k, net),
             Self::Swept(d) => d.recertify(k, net),

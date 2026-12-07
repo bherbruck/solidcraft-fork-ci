@@ -281,6 +281,7 @@ fn face_shape(
     domain: &Extent2d,
     has_surface: bool,
 ) -> Result<bool> {
+    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed("check.face_shape (tests 27-38)", &[&b.face(f).ok().and_then(|x| x.surface.as_ref()), domain], &[])).flatten();
     let this = EntityRef::Face(f);
     let mut rtn = true;
     let need = cx.rep.need(0);
@@ -332,6 +333,7 @@ fn face_seams(
     f: FaceId,
     has_surface: bool,
 ) -> Result<bool> {
+    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed("check.face_seams (29/31/36 + surface check)", &[&b.face(f).ok().and_then(|x| x.surface.as_ref())], &[])).flatten();
     let this = EntityRef::Face(f);
     let mut rtn = true;
 

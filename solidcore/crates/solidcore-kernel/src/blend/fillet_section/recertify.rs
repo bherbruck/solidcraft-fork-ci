@@ -573,6 +573,7 @@ pub(super) fn pieces(pb: &ProceduralBlend, ld: usize, degree_s: usize) -> Result
 /// net's distance from its rows and the floor follow the round's size, not where it lies;
 /// the move's own rounding ([`frame_rounding`]) is added to the net's distance.
 pub fn recertify(k: &Kernel, pb: &ProceduralBlend) -> Result<f64> {
+    let _audit = crate::once_audit::enter("blend.procedural.recertify", &[pb]);
     Ok(recertify_with_thumbweight(k, pb)?.0)
 }
 

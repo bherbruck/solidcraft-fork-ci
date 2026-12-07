@@ -5766,6 +5766,7 @@ impl FootBlendDefinition {
     ///
     /// `InvalidInput` naming what fails; those of the rebuild.
     pub fn recertify(&self, k: &Kernel, net: &Surface) -> Result<f64> {
+    let _audit = crate::once_audit::enter("blend.foot.recertify", &[self, net]);
         use crate::surface::surface::p2::SurfaceKind;
         let refuse = |why| SolidError::invalid_input(OP_RECERTIFY, why);
         if !matches!(net.kind(), SurfaceKind::BSpline(_) | SurfaceKind::Plane(_)) {

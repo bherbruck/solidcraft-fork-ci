@@ -981,6 +981,7 @@ impl DraftDefinition {
     ///
     /// `InvalidInput` naming what fails; those of the derivation and of making the forms.
     pub fn recertify(&self, k: &Kernel, net: &Surface) -> Result<f64> {
+    let _audit = crate::once_audit::enter("draft.recertify", &[self, net]);
         let refuse = |why| SolidError::invalid_input(OP_RECERTIFY, why);
         if !matches!(
             self.source.kind_with_nurb(k)?,

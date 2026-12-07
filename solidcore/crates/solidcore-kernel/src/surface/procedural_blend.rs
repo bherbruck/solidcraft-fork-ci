@@ -1467,6 +1467,7 @@ impl ProceduralBlend {
     /// A cancel and an empty fuel tank; every other failure of the proof is
     /// [`Proof::NotProved`].
     pub fn prove(&self, k: &Kernel) -> Result<Proof> {
+    let _audit = crate::once_audit::enter("blend.procedural.prove", &[self]);
         let passes = |e: &SolidError| e.is_cancelled() || e.is_out_of_fuel();
         // (the proof runs certified whatever the caller's setting: it is what is asked for)
         let view;
