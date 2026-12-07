@@ -164,6 +164,13 @@ use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::{edge, EdgeId};
 use skin_bound::{Ball, BallFamily};
 
+pub(crate) static PROBE_REJ: [std::sync::atomic::AtomicUsize; 6] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 6];
+fn probe_count(i: usize) {
+    if let Some(c) = PROBE_REJ.get(i) {
+        c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
 const OP_VALUES: &str = "blend::fillet_intersector::FilletIntersector::compute_point_values";
 const OP_DELTA: &str = "blend::fillet_intersector::FilletIntersector::compute_point_values_delta";
 const OP_SPAN: &str = "blend::fillet_intersector::FilletIntersector::test_span_accuracy";
@@ -1867,6 +1874,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 // failing point when sample pts are distinct - stop
                 let tol = EFF_ZERO * 1000.0 * (1.0 + next_tsp.crv_pos().max_dimension());
                 if tsect.crv_pos().distance(next_tsp.crv_pos()) > tol {
+                    probe_count(0);
                     demote_singularity(next_tsp);
                     return Ok(out);
                 }
@@ -2009,6 +2017,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
 
             // when max dDistSq value is too large on a long enough step - reject this span
             if dist_sq > tol_sq && step_size > EFF_ZERO * 100.0 {
+                probe_count(1);
                 demote_singularity(next_tsp);
                 solver.reload_surface_offsets()?;
                 return Ok(out);
@@ -2069,6 +2078,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                     let t = if on { sol.start.param(0)? } else { param };
                     let on_rail = rail.evaluate_point(t);
                     if on_rail.distance_squared(contact) > tol_sq {
+                        probe_count(2);
                         solver.reload_surface_offsets()?;
                         out.found_good_point = false;
                         return Ok(out);
@@ -2079,6 +2089,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
 
         // set output and return FoundGoodPoint == TRUE
         out.deviation_found = Some(sqrt(max_dist_sq));
+        probe_count(3);
         out.found_good_point = true; // passed test
         solver.reload_surface_offsets()?;
         Ok(out)
@@ -2170,6 +2181,33 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             }
         }
 
+        if std::env::var_os("VARFILLET_PROBE_OFF").is_none() {
+            let ld = |i: usize| {
+                PROBE_REJ
+                    .get(i)
+                    .map_or(0, |c| c.swap(0, std::sync::atomic::Ordering::Relaxed))
+            };
+            let steps: Vec<f64> = pnts
+                .windows(2)
+                .map(|w| w[1].curve_parameter - w[0].curve_parameter)
+                .collect();
+            let mn = steps.iter().copied().fold(f64::INFINITY, f64::min);
+            let mx = steps.iter().copied().fold(0.0, f64::max);
+            let chord: Vec<f64> = pnts
+                .windows(2)
+                .map(|w| w[1].crv_pos().distance(w[0].crv_pos()))
+                .collect();
+            let cmx = chord.iter().copied().fold(0.0, f64::max);
+            eprintln!("VFPROBE flush trace_points={} angle_rej={} rail_rej={} contact_rej={} accepted={} step_min={mn:e} step_max={mx:e} chord_max={cmx:e} t0={} t1={} angtol={}",
+                pnts.len(), ld(0), ld(1), ld(2), ld(3),
+                pnts.first().map_or(0.0, |p| p.curve_parameter), pnts.last().map_or(0.0, |p| p.curve_parameter), self.base.base.this_ang_tol_rad);
+            let sample: Vec<String> = steps
+                .iter()
+                .step_by((steps.len() / 40).max(1))
+                .map(|x| format!("{x:.2e}"))
+                .collect();
+            eprintln!("VFPROBE steps {}", sample.join(" "));
+        }
         // 4. Build array of knots
         for p in &pnts {
             knots.push(p.curve_parameter);
