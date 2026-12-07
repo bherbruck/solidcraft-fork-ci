@@ -742,6 +742,46 @@ impl FilletSolver {
             ls.current_iteration(),
             ls.guess_unevaluated(),
         );
+        {
+            static PROBE_F: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            static PROBE_S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let c = if solution.found { &PROBE_S } else { &PROBE_F };
+            let n = c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if (n % 500 == 0 || (!solution.found && n % 100 == 0))
+                && std::env::var_os("VARFILLET_PROBE_OFF").is_none()
+            {
+                let m = guess_t.len();
+                let mut f0 = vec![0.0; m];
+                let mut j0 = Matrix::new(m, m);
+                let ok = ls.evaluator().evaluate(&guess_t, &mut f0, Some(&mut j0));
+                let mut cols = Vec::new();
+                for col in 0..m {
+                    let h = 1e-7 * (1.0 + guess_t[col].abs());
+                    let mut xp = guess_t.clone();
+                    xp[col] += h;
+                    let mut fp = vec![0.0; m];
+                    let _ = ls.evaluator().evaluate(&xp, &mut fp, None);
+                    let mut xm = guess_t.clone();
+                    xm[col] -= h;
+                    let mut fm = vec![0.0; m];
+                    let _ = ls.evaluator().evaluate(&xm, &mut fm, None);
+                    let mut colerr = 0.0_f64;
+                    for row in 0..m {
+                        let fd = (fp[row] - fm[row]) / (2.0 * h);
+                        let an = j0.at(row, col).unwrap_or(f64::NAN);
+                        colerr = colerr.max((fd - an).abs() / (1.0 + fd.abs()));
+                    }
+                    cols.push(format!("{colerr:.1e}"));
+                }
+                eprintln!(
+                    "VFPROBE jac found={} n={n} ok={:?} F={:?} col_err={:?}",
+                    solution.found,
+                    ok.is_ok(),
+                    f0,
+                    cols
+                );
+            }
+        }
         // Try it again and allow the plane to adjust as convergence happens
         if !solution.found {
             ls.evaluator().enfo.set_plane_adjusts(true);
