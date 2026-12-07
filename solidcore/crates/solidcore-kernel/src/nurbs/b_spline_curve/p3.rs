@@ -137,6 +137,7 @@ use crate::error::nurbs::BSplineFailure;
 use crate::error::{ignored, Result, SolidError};
 use crate::geom::assert_array::{labels, AssertArray, AssertReport, ObjectKey, ReportSpec};
 use crate::geom::axis2_placement::Axis2Placement;
+use crate::geom::content::ContentId;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::geom_utility::p1::{
@@ -615,6 +616,32 @@ pub(crate) struct EdgeEnds {
 /// # Errors
 ///
 /// A [`SolidError::Unported`] of the edge's face evaluations.
+/// The certificate key of a UV trim's curve tests on its face's surface, by the trim's and the
+/// surface's digests ([`BSplineCurve::assert_valid_on_kept`]), with every kernel input the tests
+/// read. `None` when the memo is off.
+fn trim_tests_key(k: &Kernel, (trim, surface): (ContentId, ContentId)) -> Option<ContentId> {
+    crate::geom::certificates::key_with_kernel(
+        k,
+        crate::geom::certificates::Proof::TrimCurveTests,
+        &[trim, surface],
+    )
+}
+
+/// Whether [`BSplineCurve::assert_valid_on_kept`] found the trim with digests `digests` passing on
+/// its surface with no report, at the rigor `k` works at. Such a trim passes the body check's
+/// own run of the same tests ([`BSplineCurve::assert_valid_on_edge`] on its face's surface) with
+/// no report: that run gives the edge's ends, which only let the tests pass more (WR-668: a
+/// zero-speed tangent end at a vertex where the faces are tangent waives the coincident control
+/// point and small radius readings there), and at `SM_LEVEL_GIVEN` it skips the base class's
+/// test, which the kept run made.
+pub(crate) fn trim_tests_kept(k: &Kernel, digests: (ContentId, ContentId)) -> bool {
+    trim_tests_key(k, digests).is_some_and(|key| {
+        crate::geom::certificates::lock(k)
+            .get(key, crate::geom::certificates::Rigor::of(k))
+            .is_some()
+    })
+}
+
 fn is_zero_speed_tangent_end(
     curve: &BSplineCurve,
     end: usize,
@@ -2342,6 +2369,33 @@ impl BSplineCurve {
         self.assert_valid_on_edge(k, list, level_given, key, trim_surface, None)
     }
 
+    /// [`BSplineCurve::assert_valid_on`] of a UV trim an operation keeps on its face's surface
+    /// `trim_surface` (no edge ends, the base class's test included), its answer kept in the
+    /// kernel's certificates when it passes with no report at all
+    /// ([`Proof::TrimCurveTests`](crate::geom::certificates::Proof::TrimCurveTests)), under
+    /// `digests`: the trim's and the surface's digests
+    /// ([`crate::geom::check_memo::trim_digest`] of the trim held by its own use,
+    /// [`crate::geom::check_memo::surface_digest`]). The body check's test of the same trim on
+    /// the same surface reads it ([`trim_tests_kept`]) instead of running the tests again
+    /// (check-once). `None` keeps nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`BSplineCurve::assert_valid_on`].
+    pub fn assert_valid_on_kept(
+        &self,
+        k: &Kernel,
+        trim_surface: Option<&Surface>,
+        digests: Option<(ContentId, ContentId)>,
+    ) -> Result<bool> {
+        let mut list = AssertArray::new();
+        let passes = self.assert_valid_on(k, Some(&mut list), false, ObjectKey(0), trim_surface)?;
+        if passes && list.is_empty() {
+            crate::geom::certificates::keep(k, digests.and_then(|d| trim_tests_key(k, d)), 1.0);
+        }
+        Ok(passes)
+    }
+
     /// [`BSplineCurve::assert_valid_on`] of the 3D curve or a UV trim of an edge whose
     /// ends are `edge_ends` (read for WR-668's zero-speed tangent ends; `None` for a
     /// curve on no edge).
@@ -3558,6 +3612,41 @@ mod tests {
         // a curve that is no face's trim is tested as it is
         let idx = failed_tests(&k, &trim, None);
         assert!(idx.contains(&13), "{idx:?}");
+    }
+
+    /// Check-once: a trim whose tests pass on its surface with no report is kept for the body
+    /// check of the same trim on the same surface; a trim that fails one (the same circle tested
+    /// as no face's trim fails 13) is not, nor is the pass on another surface, and with the memo
+    /// off nothing is kept.
+    #[test]
+    fn a_trim_passing_its_tests_where_it_is_kept_is_read_by_the_check() {
+        use crate::geom::check_memo::{surface_digest, trim_digest};
+        let k = Kernel::default();
+        let (trim, plane) = circle_trim_on_plane((300.0, 1.5, 1.0), (600.0, 3.0));
+        let digests = |s: &Surface| {
+            let c = Curve::from(trim.clone());
+            (trim_digest(&c, true).unwrap(), surface_digest(s).unwrap())
+        };
+        let on_plane = digests(&plane);
+        assert!(!trim_tests_kept(&k, on_plane));
+        assert!(trim
+            .assert_valid_on_kept(&k, Some(&plane), Some(on_plane))
+            .unwrap());
+        assert!(trim_tests_kept(&k, on_plane));
+        // the same trim measured as it is (no surface) fails test 13: nothing kept
+        let (_, wide) = circle_trim_on_plane((300.0, 1.5, 1.0), (601.0, 3.0));
+        let on_wide = digests(&wide);
+        assert!(!trim.assert_valid_on_kept(&k, None, Some(on_wide)).unwrap());
+        assert!(!trim_tests_kept(&k, on_wide));
+        // the memo off (the full verify mode) keeps and reads nothing
+        let off = Kernel {
+            memoize_curve_caches: false,
+            ..Kernel::default()
+        };
+        assert!(trim
+            .assert_valid_on_kept(&off, Some(&plane), Some(on_plane))
+            .unwrap());
+        assert!(!trim_tests_kept(&off, on_plane));
     }
 
     /// A cubic UV trim (one Bezier piece over `[0, 1]`) on a plane spanning `sx` x `sy`

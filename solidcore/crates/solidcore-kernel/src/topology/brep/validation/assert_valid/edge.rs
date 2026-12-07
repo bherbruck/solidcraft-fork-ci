@@ -1166,7 +1166,8 @@ fn edgeuse(
         }
         // not upstream (WR-560): the trim is measured on its face's surface
         // (`GetEdgeuse()->GetFace()->GetSurface()`)
-        let trim_surface = match eu1::face(b, eu)? {
+        let trim_face = eu1::face(b, eu)?;
+        let trim_surface = match trim_face {
             Some(f) => b.face(f)?.surface.as_ref(),
             None => None,
         };
@@ -1184,16 +1185,26 @@ fn edgeuse(
         };
         let list = cx.rep.array.as_deref_mut();
         if let Some(c) = b.edgeuse(eu)?.uv_trim_curve.as_ref() {
-            rtn &= curve_readonly(
-                k,
-                c,
-                list,
-                level,
-                geometry_key(20003, eu.index()),
-                geometry_key(20005, eu.index()),
-                trim_surface,
-                ends,
-            )?;
+            // not upstream (check-once): a B-spline trim the operation that kept it tested on
+            // this surface, passing with no report, passes here with none
+            // (`b_spline_curve::p3::trim_tests_kept`)
+            let kept = matches!(c.kind(), CurveKind::BSpline(_))
+                && trim_face.is_some_and(|f| {
+                    crate::geom::check_memo::trim_and_surface(k, eu, f)
+                        .is_some_and(|d| crate::nurbs::b_spline_curve::p3::trim_tests_kept(k, d))
+                });
+            if !kept {
+                rtn &= curve_readonly(
+                    k,
+                    c,
+                    list,
+                    level,
+                    geometry_key(20003, eu.index()),
+                    geometry_key(20005, eu.index()),
+                    trim_surface,
+                    ends,
+                )?;
+            }
         }
     }
 

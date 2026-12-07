@@ -126,6 +126,12 @@ pub(crate) struct Stars {
     clean_faces: HashSet<FaceId>,
     clean_edges: HashSet<EdgeId>,
     clean_vertices: HashSet<VertexId>,
+    /// Each face's surface digest ([`surface_digest`]) and each edge use's trim digest
+    /// ([`trim_digest`]), as the digests above were taken from them: what a test that reads a
+    /// kept answer by those two keys reads them from, with nothing hashed again
+    /// ([`trim_and_surface`]).
+    surface_contents: HashMap<FaceId, Option<ContentId>>,
+    trims: HashMap<crate::topology::EdgeuseId, Option<ContentId>>,
 }
 
 impl Stars {
@@ -155,6 +161,8 @@ impl Stars {
                 out.vertices.insert(v, d);
             }
         }
+        out.surface_contents = parts.surface_contents;
+        out.trims = parts.trims;
         out
     }
 
@@ -303,6 +311,22 @@ pub(crate) fn edge_clean(k: &Kernel, e: EdgeId) -> bool {
         .current
         .as_ref()
         .is_some_and(|s| s.clean_edges.contains(&e))
+}
+
+/// Edge use `eu`'s trim digest and face `f`'s surface digest as the running check took them
+/// ([`Stars`]), both `None` where the check keeps no digests (the memo off, or a check that
+/// takes none) or either has none: a test reads a kept answer by them without hashing anything.
+pub(crate) fn trim_and_surface(
+    k: &Kernel,
+    eu: crate::topology::EdgeuseId,
+    f: FaceId,
+) -> Option<(ContentId, ContentId)> {
+    let memo = k.check_memo.borrow();
+    let stars = memo.current.as_ref()?;
+    Some((
+        stars.trims.get(&eu).copied().flatten()?,
+        stars.surface_contents.get(&f).copied().flatten()?,
+    ))
 }
 
 /// Whether vertex `v`'s geometric tests passed on a body before.
@@ -510,6 +534,7 @@ struct Parts {
     edges: HashMap<EdgeId, Option<ContentId>>,
     vertices: HashMap<VertexId, Option<ContentId>>,
     surfaces: HashMap<FaceId, Option<ContentId>>,
+    surface_contents: HashMap<FaceId, Option<ContentId>>,
     trims: HashMap<crate::topology::EdgeuseId, Option<ContentId>>,
 }
 
@@ -525,10 +550,27 @@ impl Parts {
             .iter()
             .map(|&v| (v, vertex_point_id(b, v)))
             .collect();
+        let surface_contents: HashMap<FaceId, Option<ContentId>> = b
+            .face_list()
+            .iter()
+            .map(|&f| {
+                let s = b.face(f).ok().and_then(|face| face.surface.as_ref());
+                (f, s.and_then(surface_digest))
+            })
+            .collect();
         let surfaces = b
             .face_list()
             .iter()
-            .map(|&f| (f, surface_id(b, f)))
+            .map(|&f| {
+                (
+                    f,
+                    surface_contents
+                        .get(&f)
+                        .copied()
+                        .flatten()
+                        .and_then(|c| surface_id_of(b, f, c)),
+                )
+            })
             .collect();
         let trims = b
             .edge_list()
@@ -541,6 +583,7 @@ impl Parts {
             edges,
             vertices,
             surfaces,
+            surface_contents,
             trims,
         }
     }
@@ -595,20 +638,39 @@ fn edge_geometry_id(b: &Brep, e: EdgeId) -> Option<ContentId> {
 
 /// Edge use `eu`'s UV trim and whether it holds the trim itself (or reads its mate's).
 fn trim_id(b: &Brep, eu: crate::topology::EdgeuseId) -> Option<ContentId> {
+    let (trim, holder) = crate::topology::edgeuse::p1::uv_trim_curve(b, eu).ok()?;
+    trim_digest(trim, holder == Some(eu))
+}
+
+/// The digest of a UV trim `trim`, held by its edge use itself (`own`) or read from its mate's.
+pub fn trim_digest(trim: &crate::curve::curve::Curve, own: bool) -> Option<ContentId> {
     let mut d = Digest::new();
     d.tag(0x7A);
-    let (trim, holder) = crate::topology::edgeuse::p1::uv_trim_curve(b, eu).ok()?;
     trim.content(&mut d)?;
-    d.bool(holder == Some(eu));
+    d.bool(own);
+    Some(d.finish())
+}
+
+/// The digest of surface `s`'s content.
+pub fn surface_digest(s: &crate::surface::surface::Surface) -> Option<ContentId> {
+    let mut d = Digest::new();
+    d.tag(0x5C);
+    s.content(&mut d)?;
     Some(d.finish())
 }
 
 /// Face `f`'s surface, tolerance, parameter domain and whether its domain is its trim.
 fn surface_id(b: &Brep, f: FaceId) -> Option<ContentId> {
+    let face = b.face(f).ok()?;
+    surface_id_of(b, f, surface_digest(face.surface.as_ref()?)?)
+}
+
+/// [`surface_id`] of face `f` whose surface's digest is `surface`.
+fn surface_id_of(b: &Brep, f: FaceId, surface: ContentId) -> Option<ContentId> {
     let mut d = Digest::new();
     d.tag(0x5F);
     let face = b.face(f).ok()?;
-    face.surface.as_ref()?.content(&mut d)?;
+    d.hashed(&surface);
     d.f64(crate::topology::face::p2::tolerance(b, f).ok()?);
     face.uv_domain.content(&mut d)?;
     d.hashed(&face.rectangular_trim);

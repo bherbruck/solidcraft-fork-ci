@@ -107,7 +107,6 @@ use crate::error::offset::OffsetFailure;
 use crate::error::{
     ignore_status, EntityRef, Failure, Result, SolidError, SM_ERR, SM_ERR_NULL_POINTER,
 };
-use crate::geom::assert_array::ObjectKey as AssertKey;
 use crate::geom::attribute::{ids, Attribute, Behavior};
 use crate::geom::context::{Context, MarkType};
 use crate::geom::extent1d::Extent1d;
@@ -1474,8 +1473,14 @@ impl OffsetExecutive {
                 )?;
                 let kept = {
                     let net = brep.face(f)?.surface.as_ref();
+                    // (the net's digest once for the face, for the kept tests' certificates)
+                    let net_digest = if kernel.memoize_curve_caches {
+                        net.and_then(crate::geom::check_memo::surface_digest)
+                    } else {
+                        None
+                    };
                     kept.into_iter()
-                        .filter(|(_, trim)| keeps_trim_on_net(kernel, trim, net))
+                        .filter(|(_, trim)| keeps_trim_on_net(kernel, trim, net, net_digest))
                         .collect::<Vec<_>>()
                 };
                 for (eu, trim) in kept {
@@ -5090,13 +5095,24 @@ fn raise_kept_trims_by_net_bounds(
 /// control points 15, kinks 7, ...). A curved trim fitted on the implicit offset can itself carry
 /// spans those tests refuse (`shell_loft_slot_to_circle_builds_across_thicknesses`); it is
 /// dropped again. The tests run without the edge's ends, which only ever pass more (WR-668), so a
-/// kept trim passes them in the check too; any error re-drops.
-fn keeps_trim_on_net(kernel: &Kernel, trim: &Curve, net: Option<&Surface>) -> bool {
+/// kept trim passes them in the check too; any error re-drops. A pass with no report is kept in
+/// the kernel's certificates under the trim's and `net_digest` (the net's digest, `None` to keep
+/// nothing), and the body check reads it rather than run the tests again
+/// (`BSplineCurve::assert_valid_on_kept`).
+fn keeps_trim_on_net(
+    kernel: &Kernel,
+    trim: &Curve,
+    net: Option<&Surface>,
+    net_digest: Option<crate::geom::content::ContentId>,
+) -> bool {
     match trim.kind() {
         CurveKind::Line(_) => true,
         CurveKind::BSpline(b) => {
+            // (held by its own use once kept: the digest the check takes of it)
+            let digests = net_digest
+                .and_then(|s| crate::geom::check_memo::trim_digest(trim, true).map(|t| (t, s)));
             is_exact_iso_trim(b)
-                || b.assert_valid_on(kernel, None, false, AssertKey(0), net)
+                || b.assert_valid_on_kept(kernel, net, digests)
                     .is_ok_and(|passes| passes)
         }
         _ => false,

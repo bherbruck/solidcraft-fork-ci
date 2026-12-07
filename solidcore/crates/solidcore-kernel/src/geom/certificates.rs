@@ -87,6 +87,11 @@ pub enum Proof {
     /// of an offset sheet, run where the sheet is built, for its record, by the record's writer
     /// and by its reader on the same numbers, whatever text their records hold.
     OffsetNet = 3,
+    /// A UV trim's own curve tests on its face's surface passed with no report
+    /// (`SmBSplineCurve::AssertValid` measured on the surface, WR-560: kinks, cusps, coincident
+    /// control points, ...), run without the edge's ends: where an operation keeps a trim it has
+    /// tested, the body check's test of the same trim on the same surface reads this.
+    TrimCurveTests = 5,
 }
 
 /// The kernel's store of answers (see the module documentation).
@@ -229,6 +234,21 @@ pub(crate) fn key_of_content(
             part.content(d)?;
         }
         d.f64s(numbers);
+        Some(())
+    })
+}
+
+/// The key of `proof` on the digests `parts` with every kernel input a curve or surface test
+/// reads ([`key`]'s tolerances and fixes, the context's scalars and the blend net tolerance, as
+/// the check memo's salt takes them).
+pub(crate) fn key_with_kernel(k: &Kernel, proof: Proof, parts: &[ContentId]) -> Option<ContentId> {
+    let kernel = crate::curve::curve::p5::CurveMemoKey::of_kernel(k)?;
+    key(k, proof, true, |d| {
+        let _ = std::fmt::write(d, format_args!("{kernel:?}"));
+        d.f64(k.blend_net_tolerance.get());
+        for part in parts {
+            d.hashed(part);
+        }
         Some(())
     })
 }
