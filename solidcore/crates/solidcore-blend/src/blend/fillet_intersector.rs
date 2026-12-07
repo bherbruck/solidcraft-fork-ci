@@ -1814,6 +1814,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
 
         // quit when NR iteration can't find a next step value
         if !step.found_answer {
+            probe_count(4);
             return Ok(out);
         }
 
@@ -1855,6 +1856,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         // (not upstream, WR-503) a point far short of the
         // step is another root of the equations, not the next point of this trace
         if !step.clipped && tsect.crv_pos().distance(next_tsp.crv_pos()) < 0.5 * step_size.abs() {
+            probe_count(5);
             demote_singularity(next_tsp);
             return Ok(out);
         }
@@ -1888,6 +1890,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             Vec3::from(next_tsp.uv_pos(SrfIndex::First)),
         );
         if line_param < 0.0 {
+            probe_count(6);
             demote_singularity(next_tsp);
             return Ok(out);
         }
@@ -2090,6 +2093,15 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         // set output and return FoundGoodPoint == TRUE
         out.deviation_found = Some(sqrt(max_dist_sq));
         probe_count(3);
+        if out
+            .angle_found_rad
+            .is_some_and(|a| a >= si.this_ang_tol_rad / 4.0)
+        {
+            probe_count(7);
+        }
+        if sqrt(max_dist_sq) >= si.this_approx_tol_3d / 8.0 {
+            probe_count(8);
+        }
         out.found_good_point = true; // passed test
         solver.reload_surface_offsets()?;
         Ok(out)
@@ -2198,6 +2210,20 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 .map(|w| w[1].crv_pos().distance(w[0].crv_pos()))
                 .collect();
             let cmx = chord.iter().copied().fold(0.0, f64::max);
+            eprintln!(
+                "VFPROBE more notfound={} short={} backward={} acc_bigangle={} acc_bigdev={}",
+                ld(4),
+                ld(5),
+                ld(6),
+                ld(7),
+                ld(8)
+            );
+            let speeds: Vec<String> = pnts
+                .iter()
+                .step_by((pnts.len() / 30).max(1))
+                .map(|p| format!("{:.3}@{:.2}", p.crv_deriv().length(), p.curve_parameter))
+                .collect();
+            eprintln!("VFPROBE speeds {}", speeds.join(" "));
             eprintln!("VFPROBE flush trace_points={} angle_rej={} rail_rej={} contact_rej={} accepted={} step_min={mn:e} step_max={mx:e} chord_max={cmx:e} t0={} t1={} angtol={}",
                 pnts.len(), ld(0), ld(1), ld(2), ld(3),
                 pnts.first().map_or(0.0, |p| p.curve_parameter), pnts.last().map_or(0.0, |p| p.curve_parameter), self.base.base.this_ang_tol_rad);
