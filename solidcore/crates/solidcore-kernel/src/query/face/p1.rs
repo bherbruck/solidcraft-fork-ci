@@ -63,15 +63,15 @@ use crate::nurbs::b_spline_surface::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::math::{NOW, NOZ};
 use crate::query::brep::LazyBrep;
-use crate::query::face::p2::{face_surface_cache, stored_face_surface_cache, FaceSurfaceCache};
+use crate::query::face::p2::{FaceSurfaceCache, face_surface_cache, stored_face_surface_cache};
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::surface::volume::Volume;
 use crate::topology::face::p2 as fp2;
 use crate::topology::shell::{self, ShellType};
 use crate::topology::{
-    edge, edgeuse::p1 as eu1, topology_traverser, vertex, Brep, BrepEdit, EdgeId, EdgeuseId,
-    FaceId, LoopId, RegionId, ShellId,
+    Brep, BrepEdit, EdgeId, EdgeuseId, FaceId, LoopId, RegionId, ShellId, edge, edgeuse::p1 as eu1,
+    topology_traverser, vertex,
 };
 use crate::{EntityRef, Result, SolidError};
 
@@ -737,7 +737,41 @@ pub fn proved_bounding_box(
     f: FaceId,
     scratch: &mut Option<Brep>,
 ) -> Result<Option<Extent3d>> {
-    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed("face.proved_bounding_box", &[&crate::topology::face::p2::surface(b, f).ok().flatten()], &[])).flatten();
+    let _audit = crate::once_audit::on()
+        .then(|| {
+            crate::once_audit::enter_mixed(
+                "face.proved_bounding_box",
+                &[&crate::topology::face::p2::surface(b, f).ok().flatten()],
+                &[],
+            )
+        })
+        .flatten();
+    let _audit_full = crate::once_audit::on()
+        .then(|| {
+            let mut trims: Vec<Option<crate::curve::curve::Curve>> = Vec::new();
+            for l in crate::topology::face::p2::loops(b, f, false, None).unwrap_or_default() {
+                if let Ok((lu, _)) = crate::topology::loopuse::loop_loopuses(b, l) {
+                    for eu in
+                        crate::topology::loopuse::edgeuses(b, lu, None, None).unwrap_or_default()
+                    {
+                        trims.push(
+                            crate::topology::edgeuse::p1::uv_trim_curve(b, eu)
+                                .ok()
+                                .and_then(|t| t.0.cloned()),
+                        );
+                    }
+                }
+            }
+            crate::once_audit::enter_mixed(
+                "face.proved_bounding_box (surface+domain+trims)",
+                &[
+                    &crate::topology::face::p2::surface(b, f).ok().flatten(),
+                    &trims.as_slice(),
+                ],
+                &[&crate::topology::face::p2::uv_domain(b, f).ok()],
+            )
+        })
+        .flatten();
     // a box is only ever a saving: every failure but a cancellation gives none
     let Some(Some(surface)) = probe(fp2::surface(b, f))? else {
         return Ok(None);

@@ -100,20 +100,20 @@ use crate::geom::local_solve_nd::EvalNFunctions;
 use crate::geom::matrix::Matrix;
 use crate::geom::object::ObjectRef;
 use crate::geom::solution_array::{ObjectKind, Solution, SolutionObject};
-use crate::geom::tol::{context_xsect_tol_3d, SmallTopoType, ZONE_TOL_3D};
+use crate::geom::tol::{SmallTopoType, ZONE_TOL_3D, context_xsect_tol_3d};
 use crate::heal::gap::{EdgeEdgeGap, EdgeFaceGap, GapFunction};
 use crate::kernel::Kernel;
-use crate::math::{Point2, Point3, Vec3, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQ};
+use crate::math::{BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQ, Point2, Point3, Vec3};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
+use crate::surface::surface::Surface;
 use crate::surface::surface::p1::evaluate_1st_derivatives;
 use crate::surface::surface::p2::DropCurveFail;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
-use crate::surface::surface::Surface;
 use crate::topology::{
-    topology as topo, Brep, EdgeId, EdgeuseId, EdgeuseOwner, FaceId, FaceuseId, LoopId, LoopuseId,
-    ObjectHandle, RegionId, ShellId, VertexId, VertexuseId, VertexuseOwner,
+    Brep, EdgeId, EdgeuseId, EdgeuseOwner, FaceId, FaceuseId, LoopId, LoopuseId, ObjectHandle,
+    RegionId, ShellId, VertexId, VertexuseId, VertexuseOwner, topology as topo,
 };
 
 const OP: &str = "topology::edgeuse::p1";
@@ -139,11 +139,7 @@ pub const OWNING_TOPOLOGY_TYPE: i64 = crate::topology::proto_topology::p1::ownin
 /// `SmEdgeuse::IsKindOf`: [`TYPE`], then the `SmTopology` chain.
 #[must_use]
 pub const fn is_kind_of(t: i64) -> bool {
-    if t == TYPE {
-        true
-    } else {
-        topo::is_kind_of(t)
-    }
+    if t == TYPE { true } else { topo::is_kind_of(t) }
 }
 
 /// `SmOwningTopology::IsKindOf` (unit `topology.proto_topology_p1`):
@@ -977,7 +973,39 @@ pub fn calc_max_edge_face_gap(
     eu: EdgeuseId,
     cache: bool,
 ) -> Result<EdgeFaceGap> {
-    let _audit = crate::once_audit::on().then(|| crate::once_audit::enter_mixed("gap.calc_max_edge_face_gap", &[&b.edgeuse(eu).ok().and_then(|r| r.edge).and_then(|e| crate::topology::edge::curve(b, e).ok().flatten().cloned()), &crate::topology::face::p2::edgeuse_surface_copy(b, eu).ok().flatten(), &b.edgeuse(eu).ok().and_then(|r| r.uv_trim_curve.clone())], &[&cache])).flatten();
+    let _audit = crate::once_audit::on()
+        .then(|| {
+            crate::once_audit::enter_mixed(
+                "gap.calc_max_edge_face_gap",
+                &[
+                    &b.edgeuse(eu)
+                        .ok()
+                        .and_then(|r| r.edge)
+                        .and_then(|e| crate::topology::edge::curve(b, e).ok().flatten().cloned()),
+                    &crate::topology::face::p2::edgeuse_surface_copy(b, eu)
+                        .ok()
+                        .flatten(),
+                    &b.edgeuse(eu).ok().and_then(|r| r.uv_trim_curve.clone()),
+                ],
+                &[&cache],
+            )
+        })
+        .flatten();
+    let _akey = crate::once_audit::on().then(|| {
+        crate::once_audit::key_mixed(
+            &[
+                &b.edgeuse(eu)
+                    .ok()
+                    .and_then(|r| r.edge)
+                    .and_then(|e| crate::topology::edge::curve(b, e).ok().flatten().cloned()),
+                &crate::topology::face::p2::edgeuse_surface_copy(b, eu)
+                    .ok()
+                    .flatten(),
+                &b.edgeuse(eu).ok().and_then(|r| r.uv_trim_curve.clone()),
+            ],
+            &[&cache],
+        )
+    });
     // init output
     let out = EdgeFaceGap::new();
 
@@ -1016,6 +1044,7 @@ pub fn calc_max_edge_face_gap(
     // (not upstream: a round's rail on its own face is bounded by the net's certificate,
     // with no drop onto the exact definition, [`blend_rail_gap`])
     if let Some(rail) = blend_rail_gap(k, b, eu)? {
+        let _abr = _akey.and_then(|k| crate::once_audit::enter_key("gap.branch rail (no memo)", k));
         let gap = EdgeFaceGap {
             gap_3d: rail.gap_3d,
             edgeuse: Some(eu),
@@ -1043,6 +1072,16 @@ pub fn calc_max_edge_face_gap(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let remembered = key.and_then(|key| memo().sample(key));
+    let _abr = _akey.and_then(|ak| {
+        crate::once_audit::enter_key(
+            match (key.is_some(), remembered.is_some()) {
+                (false, _) => "gap.branch no key",
+                (true, true) => "gap.branch memo hit",
+                (true, false) => "gap.branch memo miss",
+            },
+            ak,
+        )
+    });
     let (edge_t, face_uv) = if let Some(at) = remembered {
         at
     } else {
@@ -2247,11 +2286,12 @@ mod tests {
             drop_curve_fail(&b, b0).unwrap().0.map(|f| f.outcome),
             Some(step(7))
         );
-        assert!(!b
-            .vertexuse(VertexuseId::from_index(0))
-            .unwrap()
-            .vertex_face_gap
-            .is_init());
+        assert!(
+            !b.vertexuse(VertexuseId::from_index(0))
+                .unwrap()
+                .vertex_face_gap
+                .is_init()
+        );
 
         // the attached curve again: only the drop record is updated (and its B-rep set)
         fail.outcome = step(9);
@@ -2434,8 +2474,10 @@ mod tests {
         assert!(is_max_edge_face_gap_init(&b, a0).unwrap());
         // a degenerate edge interval fails before the gap function
         b.edge_mut(EdgeId::from_index(0)).unwrap().interval = Extent1d::from_value(0.5);
-        assert!(calc_max_edge_face_gap(&k, &mut b, a0, true)
-            .is_err_and(|e| e.upstream_status().is_some()));
+        assert!(
+            calc_max_edge_face_gap(&k, &mut b, a0, true)
+                .is_err_and(|e| e.upstream_status().is_some())
+        );
     }
 
     #[test]
