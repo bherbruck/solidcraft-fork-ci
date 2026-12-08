@@ -305,7 +305,7 @@ pub fn certified_scale(
     let mut attempts = 0;
     let mut certified = |i: i32| {
         attempts += 1;
-        ctx.run(f64::from(i) / 1000.0, None, Some(&mut seed), &mut work)
+        ctx.run(f64::from(i) / 1000.0, None, None, &mut work)
     };
     if certified(1000)? {
         return Ok(CertifiedScale {
