@@ -365,7 +365,7 @@ fn chosen_bodies_leave_the_pictures_out() {
     let corners = [[0.0, 0.0, 30.0], [10.0, 0.0, 30.0], [10.0, 5.0, 30.0], [0.0, 5.0, 30.0]];
     let image = SurfaceMap { sha256: "f00d".into(), bytes: std::sync::Arc::from(tiny_png()) };
     let decals = vec![DecalPlan { name: "Logo".into(), component: 0, local: corners, world: corners, image }];
-    let logo = |built: &export_build::Built| built.ir.model.bodies.iter().any(|b| b.name.as_deref() == Some("Logo"));
+    let logo = |built: &export_build::Built| built.ir.geometry.bodies.iter().any(|b| b.name.as_deref() == Some("Logo"));
     let mut model = flat("Box", vec![shown(body("Body1", &one))]);
     model.decals = decals;
     let all = cadir(&model);
@@ -424,7 +424,7 @@ fn a_box_exports_to_rhino_named_after_the_body() {
     assert!(exported.bytes.starts_with(b"3D Geometry File Format "), "{:?}", exported.bytes.get(..32));
     assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
     let ir = rhino_model(&exported.bytes);
-    let names: Vec<_> = ir.model.bodies.iter().filter_map(|b| b.name.clone()).collect();
+    let names: Vec<_> = ir.geometry.bodies.iter().filter_map(|b| b.name.clone()).collect();
     assert_eq!(names, vec!["Body1".to_string()]);
 }
 
@@ -441,7 +441,7 @@ fn rhino_export_keeps_colours_and_writes_a_cylinder_as_its_mesh() {
     (a.look, b.look) = (look([255, 128, 0]), look([0, 64, 255]));
     let exported = export(&flat("Parts", vec![shown(a), shown(b)]), Format::Rhino, &options("parts.3dm")).unwrap();
     let ir = rhino_model(&exported.bytes);
-    let block = ir.model.bodies.iter().find(|b| b.name.as_deref() == Some("Body1")).unwrap();
+    let block = ir.geometry.bodies.iter().find(|b| b.name.as_deref() == Some("Body1")).unwrap();
     let c = block.color.unwrap();
     assert_eq!([c.r(), c.g(), c.b(), c.a()], [1.0, 128.0 / 255.0, 0.0, 1.0]);
     let [mesh] = ir.model.tessellations.as_slice() else { panic!("one mesh: {}", ir.model.tessellations.len()) };
@@ -473,7 +473,7 @@ fn a_hidden_body_rhino_writes_as_a_mesh_is_said_to_be_shown() {
     assert!(said("Body2"), "{:?}", exported.warnings);
     assert!(!said("Body1"), "{:?}", exported.warnings);
     let ir = rhino_model(&exported.bytes);
-    let block = ir.model.bodies.iter().find(|b| b.name.as_deref() == Some("Body1")).unwrap();
+    let block = ir.geometry.bodies.iter().find(|b| b.name.as_deref() == Some("Body1")).unwrap();
     assert_eq!(block.visible, Some(false));
 }
 
@@ -539,7 +539,7 @@ fn single_precision_is_said_for_a_mesh_alone_that_it_moves() {
     let with = |t: Tessellation, b: Option<Body>| {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.model.tessellations.push(t);
-        ir.model.bodies.extend(b);
+        ir.geometry.bodies.extend(b);
         ir
     };
     let region = cadmpeg_ir::ids::RegionId::try_from("test:model:region#0".to_string()).unwrap();

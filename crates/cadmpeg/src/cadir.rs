@@ -64,7 +64,7 @@ mod off {
 
     /// Every body refused, with why.
     pub(crate) fn read_bodies<T: ?Sized>(ir: &CadIr, _trims: Option<&T>) -> Bodies {
-        let failures = ir.model.bodies.iter().map(|b| Failure { body: b.id.as_str().to_string(), message: WHY.into() }).collect();
+        let failures = ir.geometry.bodies.iter().map(|b| Failure { body: b.id.as_str().to_string(), message: WHY.into() }).collect();
         Bodies { read: Vec::new(), failures }
     }
 

@@ -12,7 +12,7 @@ const BLOCK_3DM: &[u8] = include_bytes!("fixtures/block.3dm");
 fn cube_written(codec: cadmpeg_registry::Format, target: &str) -> Vec<u8> {
     use cadmpeg_ir::codec::write::{EncodeInput, target::TargetRequest};
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let plan = cadmpeg_registry::build_encoder(codec).plan(EncodeInput::new(&ir, None), TargetRequest::Explicit(target)).unwrap();
+    let plan = cadmpeg_registry::build_encoder(codec).plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(target))).unwrap();
     let mut out = Vec::new();
     plan.write_to(&mut out).unwrap();
     out
@@ -227,12 +227,12 @@ fn hostile_files_never_panic() {
 fn a_body_not_read_is_refused_with_why() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let mirror = cadmpeg_ir::transform::Transform::affine([[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]).unwrap();
-    for b in &mut ir.model.bodies {
+    for b in &mut ir.geometry.bodies {
         b.transform = Some(mirror);
     }
     let (records, _, refused) = records::traced_records(&ir, "cube", "test", false, false);
     assert!(records.bodies.is_empty(), "{:?}", records.warnings);
-    assert_eq!(refused.len(), ir.model.bodies.len(), "{refused:?}");
+    assert_eq!(refused.len(), ir.geometry.bodies.len(), "{refused:?}");
     for r in &refused {
         assert!(!r.as_mesh && r.reason.contains("placement"), "{r:?}");
         assert!(records.warnings.iter().any(|w| w == &format!("{}: not imported: {}", r.body, r.reason)), "{:?}", records.warnings);
@@ -263,7 +263,7 @@ const PLATE_FCSTD: &[u8] = include_bytes!("../../io/src/native_cad/fixtures/plat
 fn by_step_text(ir: &cadmpeg_ir::document::CadIr) -> (Result<solidcraft_kernel::StepImport, String>, Vec<String>) {
     use cadmpeg_ir::codec::write::{EncodeInput, target::TargetRequest};
     let plan =
-        match cadmpeg_registry::build_encoder(cadmpeg_registry::Format::Step).plan(EncodeInput::new(ir, None), TargetRequest::Explicit("ap214")) {
+        match cadmpeg_registry::build_encoder(cadmpeg_registry::Format::Step).plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("ap214"))) {
             Ok(plan) => plan,
             Err(e) => return (Err(e.to_string()), Vec::new()),
         };
@@ -446,7 +446,7 @@ fn what_the_records_leave_out_the_step_route_imported_wrongly() {
     // The 10 × 20 × 30 mm block, mirrored in x and moved 100 mm along it: it belongs at x 90..100.
     let mut ir = neutral(BLOCK_FCSTD, "block.FCStd");
     let unplaced = built(&by_step_text(&ir).0.unwrap());
-    for b in &mut ir.model.bodies {
+    for b in &mut ir.geometry.bodies {
         b.transform = Some(cadmpeg_ir::transform::Transform::affine([[-1.0, 0.0, 0.0, 100.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]).unwrap());
     }
     let (old, losses) = by_step_text(&ir);
@@ -602,7 +602,7 @@ fn a_part_whose_body_was_not_imported_is_said_not_checked() {
     let mut ir = neutral(text.as_bytes(), "washer.step");
     assert!(!ir.model.declared_measures.is_empty());
     // Every region refused: a coedge missing from each.
-    ir.model.coedges.clear();
+    ir.geometry.coedges.clear();
     let (records, origins, _) = records::traced_records(&ir, "washer", "", true, false);
     assert!(records.bodies.is_empty(), "{:?}", records.warnings);
     let imp = solidcraft_kernel::records_import(&records).unwrap();
@@ -623,7 +623,7 @@ fn a_part_with_one_body_imported_and_one_not_is_said_not_checked() {
     let mut ir = neutral(text.as_bytes(), "washer.step");
     assert!(!ir.model.declared_measures.is_empty());
     // A second body of the part, on a region the model does not have: refused.
-    let mut refused = ir.model.bodies[0].clone();
+    let mut refused = ir.geometry.bodies[0].clone();
     refused.id = cadmpeg_ir::ids::BodyId::try_from("test:refused:body#0".to_string()).unwrap();
     refused.regions = vec![cadmpeg_ir::ids::RegionId::try_from("test:refused:region#0".to_string()).unwrap()];
     let model = &mut ir.model;
@@ -704,7 +704,7 @@ fn mesh_placed_twice() -> cadmpeg_ir::document::CadIr {
     let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/step-conformance/cylinder_twice.step")).unwrap();
     let mut ir = neutral(&bytes, "cylinder_twice.step");
     let mut t = neutral(TETRAHEDRON_PART.as_bytes(), "tetrahedron.step").model.tessellations[0].clone();
-    let body = ir.model.bodies.iter_mut().find(|b| !b.regions.is_empty()).unwrap();
+    let body = ir.geometry.bodies.iter_mut().find(|b| !b.regions.is_empty()).unwrap();
     body.regions.clear();
     t.body = Some(body.id.clone());
     ir.model.tessellations.push(t);

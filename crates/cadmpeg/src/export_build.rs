@@ -311,7 +311,7 @@ impl<'a> Builder<'a> {
     }
 
     fn finish(mut self) -> Result<Built, String> {
-        if self.ir.model.bodies.is_empty() && self.ir.model.tessellations.is_empty() {
+        if self.ir.geometry.bodies.is_empty() && self.ir.model.tessellations.is_empty() {
             return Err("there is no geometry to write".into());
         }
         if let Some(t) = self.tolerance.and_then(PositiveLength::new) {
@@ -326,7 +326,7 @@ impl<'a> Builder<'a> {
         if self.writes.stated_pcurves {
             with_stated_pcurves(&mut self.ir);
         }
-        if !self.writes.solid_names && self.ir.model.bodies.iter().any(|b| b.name.is_some()) {
+        if !self.writes.solid_names && self.ir.geometry.bodies.iter().any(|b| b.name.is_some()) {
             self.warnings.push(format!(
                 "the bodies' names are not written: cadmpeg's {} writer writes each solid without a name (the components keep theirs)",
                 self.writes.label
@@ -465,7 +465,7 @@ impl<'a> Builder<'a> {
             .with_body(Some(body.clone()))
             .with_texture_coordinates(vec![coordinates])
             .map_err(|e| e.to_string())?;
-        self.ir.model.bodies.push(Body {
+        self.ir.geometry.bodies.push(Body {
             id: body.clone(),
             kind: BodyKind::General,
             regions: Vec::new(),
@@ -596,7 +596,7 @@ impl<'a> Builder<'a> {
 
     /// Body `id` written hidden.
     fn hide(&mut self, id: &BodyId) {
-        if let Some(body) = self.ir.model.bodies.iter_mut().find(|x| x.id == *id) {
+        if let Some(body) = self.ir.geometry.bodies.iter_mut().find(|x| x.id == *id) {
             body.visible = Some(false);
         }
     }
@@ -924,8 +924,8 @@ impl<'a> Builder<'a> {
             Some(id) => (Some(id), None),
             None if self.writes.bound_meshes => {
                 let id: BodyId = BodyId::try_from(format!("{prefix}:body#0")).map_err(|_| format!("{prefix}: not a CADIR identity"))?;
-                let index = self.ir.model.bodies.len();
-                self.ir.model.bodies.push(Body {
+                let index = self.ir.geometry.bodies.len();
+                self.ir.geometry.bodies.push(Body {
                     id: id.clone(),
                     kind: BodyKind::General,
                     regions: Vec::new(),
@@ -959,9 +959,9 @@ impl<'a> Builder<'a> {
                         self.set_colour(id, b, pushed);
                         if let Some(o) = optics {
                             let colour = pushed
-                                .and_then(|i| self.ir.model.bodies.get(i))
+                                .and_then(|i| self.ir.geometry.bodies.get(i))
                                 .filter(|x| x.id == *id)
-                                .or_else(|| self.ir.model.bodies.iter().find(|x| x.id == *id))
+                                .or_else(|| self.ir.geometry.bodies.iter().find(|x| x.id == *id))
                                 .and_then(|x| x.color);
                             let a = self.with_optics(None, colour, o)?;
                             own = Some(a.clone());
@@ -992,10 +992,10 @@ impl<'a> Builder<'a> {
                 match &look {
                     Some(look) => {
                         let color = colour(look.color, look.opacity, linear);
-                        match pushed.and_then(|i| self.ir.model.bodies.get_mut(i)) {
+                        match pushed.and_then(|i| self.ir.geometry.bodies.get_mut(i)) {
                             Some(body) => body.color = color,
                             None => {
-                                if let Some(body) = self.ir.model.bodies.iter_mut().find(|x| x.id == *id) {
+                                if let Some(body) = self.ir.geometry.bodies.iter_mut().find(|x| x.id == *id) {
                                     body.color = color;
                                 }
                             }
@@ -1049,7 +1049,7 @@ impl<'a> Builder<'a> {
                         ));
                     }
                     if !refs.is_empty() {
-                        let colour = self.ir.model.bodies.iter().find(|x| x.id == *id).and_then(|x| x.color);
+                        let colour = self.ir.geometry.bodies.iter().find(|x| x.id == *id).and_then(|x| x.color);
                         let body_look = self.textured(own.clone(), colour, plan, &refs)?;
                         for a in face_looks.values_mut() {
                             *a = self.textured(Some(a.clone()), None, plan, &refs)?;
@@ -1079,7 +1079,7 @@ impl<'a> Builder<'a> {
             Err(e) => {
                 self.warnings.push(format!("{shown}: not written: {e}"));
                 if let Some(id) = &id {
-                    self.ir.model.bodies.retain(|x| x.id != *id);
+                    self.ir.geometry.bodies.retain(|x| x.id != *id);
                     self.ir.model.appearance_bindings.retain(|x| x.target != AppearanceTarget::Body(id.clone()));
                 }
                 return Ok(None);
@@ -1095,8 +1095,8 @@ impl<'a> Builder<'a> {
             let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
             let color = colour(c.map(to8), b.opacity, self.writes.linear);
             let body = match pushed {
-                Some(i) => self.ir.model.bodies.get_mut(i).filter(|x| x.id == *id),
-                None => self.ir.model.bodies.iter_mut().find(|x| x.id == *id),
+                Some(i) => self.ir.geometry.bodies.get_mut(i).filter(|x| x.id == *id),
+                None => self.ir.geometry.bodies.iter_mut().find(|x| x.id == *id),
             };
             if let Some(body) = body {
                 body.color = color;
@@ -1232,14 +1232,14 @@ fn without_planar_pcurves(ir: &mut CadIr) {
         .filter(|s| matches!(s.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))))
         .map(|s| s.id.as_str())
         .collect();
-    let planar_faces: HashSet<&str> = ir.model.faces.iter().filter(|f| planes.contains(f.surface.as_str())).map(|f| f.id.as_str()).collect();
+    let planar_faces: HashSet<&str> = ir.geometry.faces.iter().filter(|f| planes.contains(f.surface.as_str())).map(|f| f.id.as_str()).collect();
     let planar_loops: HashSet<String> =
-        ir.model.loops.iter().filter(|l| planar_faces.contains(l.face.as_str())).map(|l| l.id.as_str().to_string()).collect();
+        ir.geometry.loops.iter().filter(|l| planar_faces.contains(l.face.as_str())).map(|l| l.id.as_str().to_string()).collect();
     let mut dropped: HashSet<String> = HashSet::new();
-    for c in ir.model.coedges.iter_mut().filter(|c| planar_loops.contains(c.owner_loop.as_str())) {
+    for c in ir.geometry.coedges.iter_mut().filter(|c| planar_loops.contains(c.owner_loop.as_str())) {
         dropped.extend(c.pcurves.drain(..).map(|u| u.pcurve.as_str().to_string()));
     }
-    ir.model.pcurves.retain(|p| !dropped.contains(p.id.as_str()));
+    ir.geometry.pcurves.retain(|p| !dropped.contains(p.id.as_str()));
 }
 
 /// Why a body's mesh was not made ([`Builder::mesh`]).
@@ -1290,7 +1290,7 @@ fn with_stated_pcurves(ir: &mut CadIr) {
     use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
     use cadmpeg_ir::units::FiniteVector;
     let mut ranges: HashMap<String, Option<[f64; 2]>> = HashMap::new();
-    for u in ir.model.coedges.iter_mut().flat_map(|c| c.pcurves.iter_mut()) {
+    for u in ir.geometry.coedges.iter_mut().flat_map(|c| c.pcurves.iter_mut()) {
         if u.isoparametric.is_none() {
             u.isoparametric = Some(false);
         }
@@ -1301,7 +1301,7 @@ fn with_stated_pcurves(ir: &mut CadIr) {
         // A second use makes the pcurve's own range ambiguous.
         ranges.entry(u.pcurve.as_str().to_string()).and_modify(|r| *r = None).or_insert(range);
     }
-    for p in &mut ir.model.pcurves {
+    for p in &mut ir.geometry.pcurves {
         if p.metadata != PcurveMetadata::default() {
             continue;
         }

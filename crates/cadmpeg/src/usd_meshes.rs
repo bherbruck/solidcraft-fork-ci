@@ -200,7 +200,7 @@ impl<'a> Reader<'a> {
         let appearances: HashMap<&str, &cadmpeg_ir::appearance::Appearance> = ir.model.appearances.iter().map(|a| (a.id.as_str(), a)).collect();
         let body_of_tessellation: HashMap<&str, &str> =
             ir.model.tessellations.iter().filter_map(|t| Some((t.id.as_str(), t.body.as_ref()?.as_str()))).collect();
-        for b in &ir.model.bodies {
+        for b in &ir.geometry.bodies {
             if let Some(c) = b.color {
                 self.looks.insert(b.id.as_str(), Look::imported(srgb(c), f64::from(c.a()), None));
             }
@@ -370,7 +370,7 @@ impl<'a> Reader<'a> {
     /// The meshes of CADIR body `body` as mesh bodies in component `slot`, placed there by `bake`.
     fn body_meshes(&mut self, body: &str, owner: &str, slot: Option<usize>, bake: &M4) {
         let ir = self.ir;
-        let Some(b) = ir.model.bodies.iter().find(|b| b.id.as_str() == body) else { return };
+        let Some(b) = ir.geometry.bodies.iter().find(|b| b.id.as_str() == body) else { return };
         if b.visible == Some(false) {
             self.hidden += 1;
             return;

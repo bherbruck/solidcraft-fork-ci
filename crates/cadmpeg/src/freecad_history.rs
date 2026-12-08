@@ -24,7 +24,7 @@ pub(crate) fn read(name: &str, bytes: &[u8], max_bytes: u64) -> Result<Arenas, S
     let (ir, mut arenas) = read_design(name, bytes, max_bytes)?;
     let index = std::cell::OnceCell::new();
     let work = WorkBudget::new(EDGE_WORK);
-    let edges: std::collections::HashSet<&str> = ir.model.edges.iter().map(|e| e.id.as_str()).collect();
+    let edges: std::collections::HashSet<&str> = ir.geometry.edges.iter().map(|e| e.id.as_str()).collect();
     let mut ids = Vec::new();
     for feature in &arenas.features {
         strings(feature, &mut |id| {
@@ -122,7 +122,7 @@ fn read_design(name: &str, bytes: &[u8], max_bytes: u64) -> Result<(CadIr, Arena
 
 /// A point on model edge `id`: its carrier at the middle of its range.
 fn edge_point(ir: &CadIr, index: &ModelIndex<'_>, work: &WorkBudget, id: &str) -> Option<Vec3> {
-    let edge = ir.model.edges.iter().find(|e| e.id.as_str() == id)?;
+    let edge = ir.geometry.edges.iter().find(|e| e.id.as_str() == id)?;
     let curve = edge.carrier.curve()?;
     let [a, b] = edge.param_range()?.get();
     let t = 0.5 * (a + b);

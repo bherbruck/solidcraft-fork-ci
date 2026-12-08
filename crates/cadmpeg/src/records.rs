@@ -83,7 +83,7 @@ pub(crate) fn traced_records(
     use solidcraft_kernel::{ImportRecords, RecordBody, StepNode};
     let _span = solidcraft_profile::span("import", "cadir.records");
     let read = crate::cadir::read_bodies(ir, Some(solidcraft_kernel::import_trims()));
-    let by_id: std::collections::HashMap<&str, &cadmpeg_ir::topology::Body> = ir.model.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
+    let by_id: std::collections::HashMap<&str, &cadmpeg_ir::topology::Body> = ir.geometry.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
     let label = |id: &str| by_id.get(id).and_then(|b| b.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_string());
     let mut warnings = Vec::new();
     let mut unplaced = Vec::with_capacity(read.read.len());
@@ -258,7 +258,7 @@ pub(crate) fn meshes_for_refused(
         r.sheet = false;
         r.paint = r.paint.take().map(|p| solidcraft_kernel::Paint { faces: Vec::new(), ..p });
         records.warnings.push(format!("{why}; it came in as the mesh the file shows it with"));
-        let body = ir.model.bodies.iter().find(|b| b.id.as_str() == origin.body).and_then(|b| b.name.clone()).filter(|n| !n.trim().is_empty());
+        let body = ir.geometry.bodies.iter().find(|b| b.id.as_str() == origin.body).and_then(|b| b.name.clone()).filter(|n| !n.trim().is_empty());
         refused_bodies.push(Refused { body: body.unwrap_or_else(|| origin.body.clone()), reason: why, as_mesh: true });
         changed = true;
     }
@@ -361,7 +361,7 @@ impl<'a> Looks<'a> {
         let faces: Vec<solidcraft_kernel::FacePaint> = face_origin
             .iter()
             .filter_map(|&f| {
-                let face = ir.model.faces.get(usize::try_from(f).ok()?)?;
+                let face = ir.geometry.faces.get(usize::try_from(f).ok()?)?;
                 let look = self.faces.get(face.id.as_str()).copied()?;
                 Some(solidcraft_kernel::FacePaint { face: usize::try_from(f).ok()?, color: rgb(look)?, opacity: opacity(look), name: named(look) })
             })

@@ -80,7 +80,7 @@ const RHINO_TARGET: &str = "8";
 
 /// Whether cadmpeg's Rhino writer writes `ir` (one body alone).
 fn rhino_admits(ir: &CadIr) -> Result<(), String> {
-    build_encoder(Codec::Rhino).plan(EncodeInput::new(ir, None), TargetRequest::Explicit(RHINO_TARGET)).map(|_| ()).map_err(|e| e.to_string())
+    build_encoder(Codec::Rhino).plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(RHINO_TARGET))).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// STEP: the product structure, each body's exact shape (a mesh only for mesh bodies, as AP242
@@ -142,7 +142,7 @@ const VERTEX_PRECISION: &str = "usd/export.vertex-precision";
 /// (`solidcraft_geom::weld_distance`, of the mesh's diagonal).
 pub(crate) fn mesh_only_rounds(ir: &CadIr) -> bool {
     ir.model.tessellations.iter().any(|t| {
-        let exact = t.body.as_ref().is_some_and(|b| ir.model.bodies.iter().any(|x| x.id == *b && !x.regions.is_empty()));
+        let exact = t.body.as_ref().is_some_and(|b| ir.geometry.bodies.iter().any(|x| x.id == *b && !x.regions.is_empty()));
         if exact {
             return false;
         }
@@ -218,7 +218,7 @@ pub(crate) fn write(model: &ExportModel, target_format: Target, options: &Export
     })?;
     let label = writes.label;
     let plan = build_encoder(codec)
-        .plan(EncodeInput::new(&built.ir, None), TargetRequest::Explicit(target))
+        .plan(EncodeInput::new(&built.ir, None).with_target(TargetRequest::Explicit(target)))
         .map_err(|e| unwritable(format!("{name}: could not write {label}: {e}")))?;
     let mut warnings = early;
     warnings.extend(built.warnings);

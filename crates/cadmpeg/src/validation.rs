@@ -58,8 +58,8 @@ pub(crate) fn check(ir: &CadIr, records: &ImportRecords, origins: &[Origin], imp
     }
     let definitions: HashMap<&str, &cadmpeg_ir::products::ProductDefinition> =
         ir.model.product_definitions.iter().map(|d| (d.id.as_str(), d)).collect();
-    let hidden: HashSet<&str> = ir.model.bodies.iter().filter(|b| b.visible == Some(false)).map(|b| b.id.as_str()).collect();
-    let solids: HashSet<&str> = ir.model.bodies.iter().filter(|b| b.kind == cadmpeg_ir::topology::BodyKind::Solid).map(|b| b.id.as_str()).collect();
+    let hidden: HashSet<&str> = ir.geometry.bodies.iter().filter(|b| b.visible == Some(false)).map(|b| b.id.as_str()).collect();
+    let solids: HashSet<&str> = ir.geometry.bodies.iter().filter(|b| b.kind == cadmpeg_ir::topology::BodyKind::Solid).map(|b| b.id.as_str()).collect();
     // Definitions that place parts of their own (assemblies): the file means their figures as
     // totals over those parts where they are placed, which the neutral model does not compose, so
     // they are not compared (as cadmpeg's own measuring leaves them), rather than compared with

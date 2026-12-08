@@ -44,7 +44,7 @@ pub fn restate_as_step(name: &str, bytes: &[u8], max_bytes: u64) -> Result<(Stri
 
     // Write it as STEP AP214.
     let plan = cadmpeg_registry::build_encoder(cadmpeg_registry::Format::Step)
-        .plan(EncodeInput::new(&ir, Some(&fidelity)), TargetRequest::Explicit("ap214"))
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Explicit("ap214")))
         .map_err(|e| format!("{name}: could not restate as STEP: {e}"))?;
     let losses = &plan.report().losses;
     if losses.iter().any(|l| l.code.to_string() == "step/export.no-exportable-solids") {
@@ -73,7 +73,7 @@ pub(crate) fn name_unnamed_products(step: String, file: &str) -> String {
 fn restate_swept_surfaces(ir: &mut CadIr) {
     use cadmpeg_ir::geometry::ProceduralSurfaceDefinition as D;
     use cadmpeg_ir::geometry::surface_payloads::{AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction};
-    for surface in &mut ir.model.procedural_surfaces {
+    for surface in &mut ir.geometry.procedural_surfaces {
         let restated = match surface.definition() {
             D::Extrusion(c) if !c.revision_form().and_then(|f| f.flags.first().copied()).unwrap_or(false) => {
                 LinearSweepSurfaceConstruction::try_new(c.directrix().clone(), c.direction().get()).ok().map(D::LinearSweep)
