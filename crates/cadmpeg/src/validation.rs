@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::declared_measures::{DeclaredMeasureProvenance, DeclaredQuantity, DeclaredTarget};
+use cadmpeg_ir::declared_measures::{DeclaredQuantity, DeclaredTarget, MeasureBasis};
 use cadmpeg_ir::document::CadIr;
 use solidcraft_kernel::{ImportRecords, StepImport};
 
@@ -39,7 +39,7 @@ struct Measured {
 /// `records`, whose bodies came from `origins`) do not match, and one for those that cannot be
 /// checked because a body they cover was not imported.
 pub(crate) fn check(ir: &CadIr, records: &ImportRecords, origins: &[Origin], imp: &StepImport) -> Vec<String> {
-    let stated: Vec<_> = ir.model.declared_measures.iter().filter(|m| m.provenance == DeclaredMeasureProvenance::ValidationProperty).collect();
+    let stated: Vec<_> = ir.model.declared_measures.iter().filter(|m| m.basis == Some(MeasureBasis::Validation)).collect();
     if stated.is_empty() {
         return Vec::new();
     }
@@ -116,7 +116,7 @@ pub(crate) fn check(ir: &CadIr, records: &ImportRecords, origins: &[Origin], imp
             continue;
         }
         let ps: Vec<&Measured> = parts.iter().filter_map(|k| cache.get(k).and_then(Option::as_ref)).collect();
-        let error = m.source_error.map_or(0.0, |e| e.get());
+        let error = m.precision.map_or(0.0, |e| e.get());
         let total = |f: &dyn Fn(&Measured) -> f64| ps.iter().map(|p| f(p)).sum::<f64>();
         let scalar = |stated: f64, measured: f64, unit: &str| {
             let off = (measured - stated).abs();
@@ -164,21 +164,16 @@ pub(crate) fn check(ir: &CadIr, records: &ImportRecords, origins: &[Origin], imp
     warnings
 }
 
-/// The definitions whose occurrences place child occurrences.
+/// The definitions whose occurrences place child occurrences: those an occurrence places that
+/// own occurrences of their own (the root definition, which no occurrence places, owns the
+/// tree's roots).
 fn assemblies(ir: &CadIr) -> HashSet<&str> {
-    use cadmpeg_ir::products::{OccurrenceParent, PrototypeReference};
-    let by_id: HashMap<&str, &cadmpeg_ir::products::Occurrence> = ir.model.occurrences.iter().map(|o| (o.id.as_str(), o)).collect();
+    let placed: HashSet<&str> = ir.model.occurrences.iter().map(|o| o.prototype.as_str()).collect();
     ir.model
-        .occurrences
+        .product_definitions
         .iter()
-        .filter_map(|o| match &o.parent {
-            OccurrenceParent::Occurrence { occurrence } => by_id.get(occurrence.as_str()),
-            OccurrenceParent::Root {} => None,
-        })
-        .filter_map(|parent| match &parent.prototype {
-            PrototypeReference::Local { definition } => Some(definition.as_str()),
-            _ => None,
-        })
+        .filter(|d| !d.occurrences.is_empty() && placed.contains(d.id.as_str()))
+        .map(|d| d.id.as_str())
         .collect()
 }
 

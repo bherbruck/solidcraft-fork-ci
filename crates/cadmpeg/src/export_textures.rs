@@ -83,19 +83,19 @@ impl Assets {
 /// A texture reading the `COORDINATES` set as they are: no offset, scale or turn, repeating.
 fn mapping() -> TextureMap2d {
     TextureMap2d {
-        map_channel: 0,
-        uvw_source: 0,
-        u_offset: FiniteReal::ZERO,
-        v_offset: FiniteReal::ZERO,
-        u_scale: FiniteReal::ONE,
-        v_scale: FiniteReal::ONE,
-        rotation: Angle::ZERO,
-        repeat_u: true,
-        repeat_v: true,
-        real_world_offset_x: Length::ZERO,
-        real_world_offset_y: Length::ZERO,
-        real_world_scale_x: Length::ZERO,
-        real_world_scale_y: Length::ZERO,
+        map_channel: Some(0),
+        uvw_source: Some(0),
+        u_offset: Some(FiniteReal::ZERO),
+        v_offset: Some(FiniteReal::ZERO),
+        u_scale: Some(FiniteReal::ONE),
+        v_scale: Some(FiniteReal::ONE),
+        rotation: Some(Angle::ZERO),
+        repeat_u: Some(true),
+        repeat_v: Some(true),
+        real_world_offset_x: Some(Length::ZERO),
+        real_world_offset_y: Some(Length::ZERO),
+        real_world_scale_x: Some(Length::ZERO),
+        real_world_scale_y: Some(Length::ZERO),
         coordinates: NonBlankString::new(COORDINATES),
     }
 }
