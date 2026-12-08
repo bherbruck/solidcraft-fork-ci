@@ -32,7 +32,7 @@ use super::certify::{
     affine_net, certified_convex, net_surface, sides_on_planes, t_make, AffinePatch,
 };
 use super::convexity::{patch_curvatures, sector_conditions, sector_rows, SectorConditions};
-use super::qp::{dual_qp_rows_with_stats, dual_qp_source, QpOutcome, QpStats};
+use super::qp::{dual_qp_rows_with_stats, dual_qp_source, QpOutcome, QpSeed, QpStats};
 use super::{
     affine_solutions, along_line, axpy, bern_elevate, bern_mul, binomial, corner_step, el, el_mut,
     el_ref, monomials, over_patch, past_table, second, smax, tensor_elevate, Face, Fill,
@@ -167,12 +167,13 @@ pub(super) fn graph_g1(
     input: &GraphInput<'_, '_>,
     stats: &mut FillStats,
     probe: Option<&mut Probe>,
+    seed: Option<&mut QpSeed>,
 ) -> core::result::Result<Fill, Refusal> {
     let g1 = FillOrders {
         rounds: 1,
         faces: 1,
     };
-    graph_gk(input, g1, stats, probe)
+    graph_gk(input, g1, stats, probe, seed)
 }
 
 /// The fill of orders `orders` as a graph over the corner's axis (module docs), with
@@ -182,13 +183,15 @@ pub(super) fn graph_g1(
 /// `order + 1` the interior map's (along the n-gon's edge and its derivatives along the field
 /// d), their first and last `kf + 1` columns on their faces' planes. The rounds' end columns
 /// lie on the faces (within the tolerance), and at order 2 their first and last `kf + 1`
-/// columns, or the fill is refused.
+/// columns, or the fill is refused. Its programmes start from `seed` where given (a scale
+/// search's, [`QpSeed`]).
 #[allow(clippy::too_many_lines)] // the fork's one function
 pub(super) fn graph_gk(
     input: &GraphInput<'_, '_>,
     orders: FillOrders,
     stats: &mut FillStats,
     mut probe: Option<&mut Probe>,
+    mut seed: Option<&mut QpSeed>,
 ) -> core::result::Result<Fill, Refusal> {
     let GraphInput {
         faces: world_faces,
@@ -782,21 +785,32 @@ pub(super) fn graph_gk(
             }
         }
         // over y = yp + Zn t: B = AE Zn, c = E0 + AE yp; the energy |B t + c|^2
+        // (row slices, each sum in the order of its unknowns as before: the same values)
+        if ae.len() != le * unknowns
+            || yp.len() != unknowns
+            || zn.iter().any(|z| z.len() != unknowns)
+        {
+            return Err(past_table().into());
+        }
         let mut bm = vec![0.0; le * free];
         let mut cv = vec![0.0; le];
-        for i in 0..le {
-            let mut s = el(&e0, i)?;
-            for u in 0..unknowns {
-                s += el(&ae, i * unknowns + u)? * el(&yp, u)?;
+        for (((ae_i, bm_i), cv_i), &e0_i) in ae
+            .chunks_exact(unknowns)
+            .zip(bm.chunks_exact_mut(free))
+            .zip(cv.iter_mut())
+            .zip(&e0)
+        {
+            let mut s = e0_i;
+            for (&a, &y) in ae_i.iter().zip(&yp) {
+                s += a * y;
             }
-            *el_mut(&mut cv, i)? = s;
-            for f in 0..free {
+            *cv_i = s;
+            for (b, znf) in bm_i.iter_mut().zip(&zn) {
                 let mut t = 0.0;
-                let znf = el_ref(&zn, f)?;
-                for u in 0..unknowns {
-                    t += el(&ae, i * unknowns + u)? * el(znf, u)?;
+                for (&a, &z) in ae_i.iter().zip(znf) {
+                    t += a * z;
                 }
-                *el_mut(&mut bm, i * free + f)? = t;
+                *b = t;
             }
         }
         // the nets at t, their face points snapped exactly onto their planes
@@ -846,18 +860,27 @@ pub(super) fn graph_gk(
         let mut gm = vec![0.0; free * free];
         let mut gv = vec![0.0; free];
         let mut trace = 0.0;
+        // B's columns laid out contiguously, each sum over the rows in order as before
+        let mut bt = vec![0.0; le * free];
+        for (i, row) in bm.chunks_exact(free).enumerate() {
+            for (f, &x) in row.iter().enumerate() {
+                *el_mut(&mut bt, f * le + i)? = x;
+            }
+        }
         for a in 0..free {
+            let col_a = bt.get(a * le..(a + 1) * le).ok_or_else(past_table)?;
             for b in a..free {
+                let col_b = bt.get(b * le..(b + 1) * le).ok_or_else(past_table)?;
                 let mut s = 0.0;
-                for i in 0..le {
-                    s += el(&bm, i * free + a)? * el(&bm, i * free + b)?;
+                for (&x, &y) in col_a.iter().zip(col_b) {
+                    s += x * y;
                 }
                 *el_mut(&mut gm, b * free + a)? = 2.0 * s;
                 *el_mut(&mut gm, a * free + b)? = 2.0 * s;
             }
             let mut s = 0.0;
-            for i in 0..le {
-                s += el(&bm, i * free + a)? * el(&cv, i)?;
+            for (&x, &c) in col_a.iter().zip(&cv) {
+                s += x * c;
             }
             *el_mut(&mut gv, a)? = 2.0 * s;
             trace += el(&gm, a * free + a)?;
@@ -958,7 +981,16 @@ pub(super) fn graph_gk(
         let rows = sector_rows(&patches, &curvatures, &kernel, &yp, &zn, free)?;
         stats.solves += 1;
         let mut work = QpStats::default();
-        let outcome = dual_qp_source(&gm, &gv, &rows, free, 1.0e-13, false, &mut work);
+        let outcome = dual_qp_source(
+            &gm,
+            &gv,
+            &rows,
+            free,
+            1.0e-13,
+            false,
+            seed.as_deref_mut(),
+            &mut work,
+        );
         stats.record_qp_work(work);
         let outcome = outcome?;
         if let Some(pr) = probe.as_deref_mut().filter(|p| !p.fill) {

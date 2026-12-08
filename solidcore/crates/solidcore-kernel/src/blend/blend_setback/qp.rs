@@ -12,6 +12,18 @@ use crate::geom::vector3d::sqrt;
 use crate::math::det;
 use core::cell::Cell;
 
+/// A scale search's start for its next planar programme (solidcore#3574): the active rows (by
+/// slot) of the last one it solved, with that programme's slot count. The search's attempts
+/// differ only in their scale, so the rows binding at one are a near-final working set for
+/// the next. They are taken first, solved, then the scan continues as without them: rows are
+/// only added, so a solution meets every row and an infeasible subset is a proof as before,
+/// and the programme being strictly convex its solution is the same.
+#[derive(Debug, Default)]
+pub(super) struct QpSeed {
+    slots: usize,
+    rows: Vec<usize>,
+}
+
 /// Deterministic work done by a constraint-source solve.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct QpStats {
@@ -450,11 +462,12 @@ impl QpRows for DenseRows<'_> {
 /// set of rows with no solution is one the full set has none of either (`proven` as
 /// the dense dual solver's).
 ///
-/// `native` (the curved fill's, #2343; not the fork): a row counts as violated only past its
-/// own rounding bound ([`violation`]), and each round continues the dual method from the
-/// last round's state on the rows added ([`DualState`]) instead of solving the working set
-/// afresh. The method adds rows to a dual-feasible state as it goes, so the state solving
-/// one set starts the next; the programme being strictly convex, its solution is the same.
+/// Each round continues the dual method from the last round's state on the rows added
+/// ([`DualState`]) instead of solving the working set afresh (the fork does; solidcore#3574
+/// for the planar fill). The method adds rows to a dual-feasible state as it goes, so the
+/// state solving one set starts the next; the programme being strictly convex, its solution
+/// is the same. `native` (the curved fill's, #2343; not the fork): a row counts as violated
+/// only past its own rounding bound ([`violation`]).
 #[cfg(test)]
 pub(super) fn dual_qp_rows(
     gm: &[f64],
@@ -494,13 +507,17 @@ pub(super) fn dual_qp_rows_with_stats(
         n,
         tol,
         native,
+        None,
         stats,
     )
 }
 
 /// Solve a programme while holding only selected constraint rows. Stable source slots
 /// preserve the dense programme's violation ordering even when some slots are skipped.
-/// The curved fill retains its rounding-aware scan and continued dual state.
+/// The curved fill retains its rounding-aware scan and continued dual state. A planar
+/// programme with a `seed` starts from its rows ([`QpSeed`]) and leaves its own active rows
+/// there for the next.
+#[allow(clippy::too_many_arguments)] // the programme, its tolerance, scan, seed and counters
 pub(super) fn dual_qp_source(
     gm: &[f64],
     g: &[f64],
@@ -508,16 +525,18 @@ pub(super) fn dual_qp_source(
     n: usize,
     tol: f64,
     native: bool,
+    seed: Option<&mut QpSeed>,
     stats: &mut QpStats,
 ) -> Result<QpOutcome> {
     let before = rows.rows_built();
-    let result = dual_qp_source_inner(gm, g, rows, n, tol, native, stats);
+    let result = dual_qp_source_inner(gm, g, rows, n, tol, native, seed, stats);
     stats.rows_built = stats
         .rows_built
         .saturating_add(rows.rows_built().saturating_sub(before));
     result
 }
 
+#[allow(clippy::too_many_arguments)] // as dual_qp_source
 fn dual_qp_source_inner(
     gm: &[f64],
     g: &[f64],
@@ -525,6 +544,7 @@ fn dual_qp_source_inner(
     n: usize,
     tol: f64,
     native: bool,
+    seed: Option<&mut QpSeed>,
     stats: &mut QpStats,
 ) -> Result<QpOutcome> {
     const BLOCK: usize = 2000;
@@ -542,57 +562,115 @@ fn dual_qp_source_inner(
     let mut sc: Vec<f64> = Vec::new();
     let mut sb: Vec<f64> = Vec::new();
     let mut row = Vec::new();
-    for _ in 0..200 {
-        let mut violated = rows.violated(&y, tol, &taken, native)?;
-        if violated.is_empty() {
-            return Ok(QpOutcome::Solved(y));
-        }
-        let take = BLOCK.min(violated.len());
-        // the pairs' order (slack, then row) is total on distinct rows
-        violated.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        for &(_, i) in violated.iter().take(take) {
-            *el_mut(&mut taken, i)? = true;
-            set.push(i);
-            let b = rows.row(i, &mut row)?.ok_or_else(past_table)?;
-            if row.len() != n {
-                return Err(past_table());
-            }
-            sc.extend_from_slice(&row);
-            sb.push(b);
-        }
-        stats.peak_rows_held = stats.peak_rows_held.max(set.len());
-        let outcome = if native {
-            dual_run(
-                &mut state,
-                &sc,
-                &sb,
-                n,
-                set.len(),
-                tol,
-                true,
-                &mut stats.steps,
-            )?
+    let mut seed = seed.filter(|_| !native);
+    if let Some(seed) = seed.as_deref_mut() {
+        let start = if seed.slots == rows.slot_count() {
+            core::mem::take(&mut seed.rows)
         } else {
-            let Some(mut fresh) = dual_start(gm, g, n)? else {
-                return Ok(QpOutcome::NotDefinite);
-            };
-            dual_run(
-                &mut fresh,
-                &sc,
-                &sb,
-                n,
-                set.len(),
-                tol,
-                false,
-                &mut stats.steps,
-            )?
+            Vec::new()
         };
-        match outcome {
-            QpOutcome::Solved(next) => y = next,
-            other => return Ok(other),
+        if !start.is_empty() {
+            for i in start {
+                if *taken.get(i).ok_or_else(past_table)? {
+                    continue;
+                }
+                let Some(b) = rows.row(i, &mut row)? else {
+                    continue;
+                };
+                if row.len() != n {
+                    return Err(past_table());
+                }
+                *el_mut(&mut taken, i)? = true;
+                set.push(i);
+                sc.extend_from_slice(&row);
+                sb.push(b);
+            }
+            if !set.is_empty() {
+                match dual_run(
+                    &mut state,
+                    &sc,
+                    &sb,
+                    n,
+                    set.len(),
+                    tol,
+                    false,
+                    &mut stats.steps,
+                )? {
+                    QpOutcome::Solved(next) => y = next,
+                    other => {
+                        seed.slots = rows.slot_count();
+                        seed.rows = state
+                            .active
+                            .iter()
+                            .filter_map(|&k| set.get(k).copied())
+                            .collect();
+                        return Ok(other);
+                    }
+                }
+            }
         }
     }
-    Ok(QpOutcome::Infeasible { proven: false })
+    let result = (|| -> Result<QpOutcome> {
+        for _ in 0..200 {
+            let mut violated = rows.violated(&y, tol, &taken, native)?;
+            if violated.is_empty() {
+                return Ok(QpOutcome::Solved(y));
+            }
+            let take = BLOCK.min(violated.len());
+            // the pairs' order (slack, then row) is total on distinct rows
+            violated.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            for &(_, i) in violated.iter().take(take) {
+                *el_mut(&mut taken, i)? = true;
+                set.push(i);
+                let b = rows.row(i, &mut row)?.ok_or_else(past_table)?;
+                if row.len() != n {
+                    return Err(past_table());
+                }
+                sc.extend_from_slice(&row);
+                sb.push(b);
+            }
+            stats.peak_rows_held = stats.peak_rows_held.max(set.len());
+            let outcome = if native {
+                dual_run(
+                    &mut state,
+                    &sc,
+                    &sb,
+                    n,
+                    set.len(),
+                    tol,
+                    true,
+                    &mut stats.steps,
+                )?
+            } else {
+                // the dual state continued over the grown row set (each block's rows appended, so
+                // the active indices stay valid), the plain slack as before
+                dual_run(
+                    &mut state,
+                    &sc,
+                    &sb,
+                    n,
+                    set.len(),
+                    tol,
+                    false,
+                    &mut stats.steps,
+                )?
+            };
+            match outcome {
+                QpOutcome::Solved(next) => y = next,
+                other => return Ok(other),
+            }
+        }
+        Ok(QpOutcome::Infeasible { proven: false })
+    })();
+    if let Some(seed) = seed {
+        seed.slots = rows.slot_count();
+        seed.rows = state
+            .active
+            .iter()
+            .filter_map(|&k| set.get(k).copied())
+            .collect();
+    }
+    result
 }
 
 #[cfg(test)]
@@ -632,6 +710,7 @@ mod tests {
             g.len(),
             1.0e-13,
             native,
+            None,
             &mut QpStats::default(),
         )
         .unwrap();
@@ -777,6 +856,7 @@ mod tests {
                 2,
                 1.0e-13,
                 native,
+                None,
                 &mut stats,
             )
             .unwrap();

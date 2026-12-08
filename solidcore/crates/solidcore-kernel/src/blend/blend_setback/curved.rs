@@ -2039,7 +2039,7 @@ pub(super) fn graph_g1_curved(
         stats.solves += 1;
         stats.curved_degrees += 1;
         let mut work = QpStats::default();
-        let outcome = dual_qp_source(&gm, &gv, &rows, free, 1.0e-13, true, &mut work);
+        let outcome = dual_qp_source(&gm, &gv, &rows, free, 1.0e-13, true, None, &mut work);
         stats.curved_rows = stats.curved_rows.saturating_add(work.rows_built);
         stats.record_qp_work(work);
         let outcome = outcome?;

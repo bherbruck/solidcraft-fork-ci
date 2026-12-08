@@ -22,7 +22,11 @@
 //! returned.
 
 use super::graph::faces_common_point;
-use super::{el, fill_hole_probe, smax, smin, Edge, Face, FillStats, Probe, Refusal, Round};
+use super::qp::QpSeed;
+use super::{
+    el, fill_hole_probe, fill_hole_probe_seeded, smax, smin, Edge, Face, FillStats, Probe, Refusal,
+    Round,
+};
 use crate::error::Result;
 use crate::geom::vector3d::sqrt;
 use crate::kernel::Kernel;
@@ -220,6 +224,7 @@ impl Model<'_> {
         &self,
         k: f64,
         probe: Option<&mut Probe>,
+        seed: Option<&mut QpSeed>,
         work: &mut FillStats,
     ) -> core::result::Result<bool, Refusal> {
         let ks = self.at(k)?;
@@ -233,14 +238,19 @@ impl Model<'_> {
         };
         let is_probe = probe.is_some();
         let mut stats = FillStats::default();
-        let result = fill_hole_probe(
-            self.kernel,
-            self.faces,
-            &rounds,
-            tol,
-            probe.unwrap_or(&mut as_fill),
-            &mut stats,
-        );
+        let probe = probe.unwrap_or(&mut as_fill);
+        let result = match seed {
+            Some(seed) => fill_hole_probe_seeded(
+                self.kernel,
+                self.faces,
+                &rounds,
+                tol,
+                probe,
+                seed,
+                &mut stats,
+            ),
+            None => fill_hole_probe(self.kernel, self.faces, &rounds, tol, probe, &mut stats),
+        };
         work.solves = work.solves.saturating_add(stats.solves);
         work.qp_rows_built = work.qp_rows_built.saturating_add(stats.qp_rows_built);
         work.qp_peak_rows_held = work.qp_peak_rows_held.max(stats.qp_peak_rows_held);
@@ -290,10 +300,12 @@ pub fn certified_scale(
         most,
         size,
     };
+    // each attempt's programmes start from the last one's active rows (solidcore#3574)
+    let mut seed = QpSeed::default();
     let mut attempts = 0;
     let mut certified = |i: i32| {
         attempts += 1;
-        ctx.run(f64::from(i) / 1000.0, None, &mut work)
+        ctx.run(f64::from(i) / 1000.0, None, Some(&mut seed), &mut work)
     };
     if certified(1000)? {
         return Ok(CertifiedScale {
@@ -502,7 +514,7 @@ mod tests {
         // 1 fails (the search's first attempt), 1.056 is the least scale that certifies
         for (k, certifies) in [(1.0, false), (1.056, true)] {
             let mut search = FillStats::default();
-            assert_eq!(model.run(k, None, &mut search).unwrap(), certifies);
+            assert_eq!(model.run(k, None, None, &mut search).unwrap(), certifies);
             let ks = model.at(k).unwrap();
             let surfaces = model_rounds(&faces, &edges, &ks).unwrap();
             let rounds: Vec<_> = surfaces.iter().map(ModelRound::round).collect();
@@ -578,7 +590,9 @@ mod tests {
                 for i in grid {
                     let mut solves = FillStats::default();
                     assert_eq!(
-                        model.run(f64::from(i) / 1000.0, None, &mut solves).unwrap(),
+                        model
+                            .run(f64::from(i) / 1000.0, None, None, &mut solves)
+                            .unwrap(),
                         i >= want,
                         "corner {corners} grid {i}"
                     );

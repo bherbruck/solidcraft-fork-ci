@@ -2323,6 +2323,7 @@ pub fn fill_hole_to(
         orders,
         tol,
         None,
+        None,
         true,
         &mut FillStats::default(),
     )
@@ -2352,6 +2353,7 @@ pub fn fill_hole_counted(
         rounds,
         orders,
         tol,
+        None,
         None,
         certify_convexity,
         stats,
@@ -2477,10 +2479,50 @@ pub fn fill_hole_probe_orders(
     probe: &mut Probe,
     stats: &mut FillStats,
 ) -> core::result::Result<Fill, Refusal> {
-    fill_hole_with(kernel, faces, rounds, orders, tol, Some(probe), true, stats)
+    fill_hole_with(
+        kernel,
+        faces,
+        rounds,
+        orders,
+        tol,
+        Some(probe),
+        None,
+        true,
+        stats,
+    )
 }
 
-/// `sm_SbFillHole`: [`fill_hole`] with the probe and the statistics.
+/// [`fill_hole_probe`] for a scale search: between planes its programmes start from `seed`
+/// and leave their active rows there ([`qp::QpSeed`]).
+fn fill_hole_probe_seeded(
+    kernel: &Kernel,
+    faces: &[Face],
+    rounds: &[Round<'_>],
+    tol: f64,
+    probe: &mut Probe,
+    seed: &mut qp::QpSeed,
+    stats: &mut FillStats,
+) -> core::result::Result<Fill, Refusal> {
+    let g1 = FillOrders {
+        rounds: 1,
+        faces: 1,
+    };
+    fill_hole_with(
+        kernel,
+        faces,
+        rounds,
+        g1,
+        tol,
+        Some(probe),
+        Some(seed),
+        true,
+        stats,
+    )
+}
+
+/// `sm_SbFillHole`: [`fill_hole`] with the probe, a scale search's programme seed and the
+/// statistics.
+#[allow(clippy::too_many_arguments)] // the corner, its orders, probe, seed and counters
 fn fill_hole_with(
     kernel: &Kernel,
     faces: &[Face],
@@ -2488,6 +2530,7 @@ fn fill_hole_with(
     orders: FillOrders,
     tol: f64,
     probe: Option<&mut Probe>,
+    seed: Option<&mut qp::QpSeed>,
     certify_convexity: bool,
     stats: &mut FillStats,
 ) -> core::result::Result<Fill, Refusal> {
@@ -2642,6 +2685,7 @@ fn fill_hole_with(
             },
             stats,
             probe,
+            seed,
         );
     }
     let face_of = |m: usize| -> Result<&Face> { el_ref(faces, el(&cycle_face, m % n)?) };

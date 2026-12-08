@@ -1028,7 +1028,8 @@ mod tests {
         }
         assert_eq!(rows.slot_count(), 8);
         let mut stats = QpStats::default();
-        let result = dual_qp_source(&[1.0], &[0.0], &rows, 1, 1e-13, false, &mut stats).unwrap();
+        let result =
+            dual_qp_source(&[1.0], &[0.0], &rows, 1, 1e-13, false, None, &mut stats).unwrap();
         assert_eq!(result, QpOutcome::Solved(vec![1.0 + 1e-12]));
         assert_eq!(stats.peak_rows_held, 4);
         assert_eq!(stats.steps, 3);
