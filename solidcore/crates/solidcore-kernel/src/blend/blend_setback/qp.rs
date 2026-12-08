@@ -642,8 +642,10 @@ fn dual_qp_source_inner(
                     &mut stats.steps,
                 )?
             } else {
-                // the dual state continued over the grown row set (each block's rows appended, so
-                // the active indices stay valid), the plain slack as before
+                let Some(fresh) = dual_start(gm, g, n)? else {
+                    return Ok(QpOutcome::NotDefinite);
+                };
+                state = fresh;
                 dual_run(
                     &mut state,
                     &sc,
