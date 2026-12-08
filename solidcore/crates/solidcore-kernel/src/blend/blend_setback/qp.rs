@@ -610,12 +610,38 @@ fn dual_qp_source_inner(
             }
         }
     }
+    let mut polished = false;
     let result = (|| -> Result<QpOutcome> {
         for _ in 0..200 {
             let mut violated = rows.violated(&y, tol, &taken, native)?;
+            if violated.is_empty() && !native && !set.is_empty() && !polished {
+                // the answer from a fresh start on the rows taken, as solving each block afresh
+                // gives it: the continued state only chose the rows
+                polished = true;
+                let Some(mut fresh) = dual_start(gm, g, n)? else {
+                    return Ok(QpOutcome::NotDefinite);
+                };
+                let outcome = dual_run(
+                    &mut fresh,
+                    &sc,
+                    &sb,
+                    n,
+                    set.len(),
+                    tol,
+                    false,
+                    &mut stats.steps,
+                )?;
+                state = fresh;
+                match outcome {
+                    QpOutcome::Solved(next) => y = next,
+                    other => return Ok(other),
+                }
+                violated = rows.violated(&y, tol, &taken, native)?;
+            }
             if violated.is_empty() {
                 return Ok(QpOutcome::Solved(y));
             }
+            polished = false;
             let take = BLOCK.min(violated.len());
             // the pairs' order (slack, then row) is total on distinct rows
             violated.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -657,7 +683,31 @@ fn dual_qp_source_inner(
             };
             match outcome {
                 QpOutcome::Solved(next) => y = next,
-                other => return Ok(other),
+                other if native => return Ok(other),
+                _ => {
+                    // the verdict from a fresh start on the same rows, as before
+                    let Some(mut fresh) = dual_start(gm, g, n)? else {
+                        return Ok(QpOutcome::NotDefinite);
+                    };
+                    let again = dual_run(
+                        &mut fresh,
+                        &sc,
+                        &sb,
+                        n,
+                        set.len(),
+                        tol,
+                        false,
+                        &mut stats.steps,
+                    )?;
+                    state = fresh;
+                    match again {
+                        QpOutcome::Solved(next) => {
+                            y = next;
+                            polished = true;
+                        }
+                        _ => return Ok(again),
+                    }
+                }
             }
         }
         Ok(QpOutcome::Infeasible { proven: false })
