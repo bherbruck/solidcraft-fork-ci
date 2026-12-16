@@ -454,7 +454,11 @@ if ({maths}) {{
 }}
 delete g.__sc_math_hypot2;
 delete Math.random;
-delete g.Date;
+// No clock and no garbage-collector timing: Context::full adds QuickJS-NG's `performance`
+// (JS_AddPerformance), and WeakRef / FinalizationRegistry would let a script see when the
+// collector ran. Atomics and SharedArrayBuffer have no use without threads (Atomics.wait blocks).
+var nondeterministic = ['Date', 'performance', 'WeakRef', 'FinalizationRegistry', 'Atomics', 'SharedArrayBuffer'];
+for (var d = 0; d < nondeterministic.length; d++) delete g[nondeterministic[d]];
 }})();
 "#
     )
