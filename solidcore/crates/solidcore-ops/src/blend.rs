@@ -105,6 +105,7 @@ use crate::{Error, FitKind, Result, RoomReason, Unblendable};
 
 mod attempt_features;
 mod carry_on;
+mod consume;
 mod exact_round;
 mod past_opening;
 mod resize;
@@ -3784,6 +3785,28 @@ fn blend_impl_in(
             // concave (a low step's top edge): the round keeps that edge, or rolled past it is
             // trimmed at its crease with the floor's plane, as a round wider than its wall is
             // asked to ([`EdgeOverflow`]: a lone round's choice, rounds of several roll past)
+            // (not upstream) a convex blend whose bands swallow a face with two or more of its
+            // edges: the blend of the part with that face taken out and its neighbours extended
+            // to meet, where that lies within the part ([`consume::blend_consuming_faces`])
+            if in_turn == InTurn::No && corners == Corners::Filled && edge_turns.is_empty() {
+                match crate::attempts::run_opt("ops.blend.consuming_faces", || {
+                    consume::blend_consuming_faces(body, order, kind, edges, &each, options)
+                }) {
+                    Ok(Some(made)) => {
+                        return Ok(Blended {
+                            dropped: vec![false; edges.len()],
+                            holes: Vec::new(),
+                            made,
+                        });
+                    }
+                    Err(
+                        e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile),
+                    ) => {
+                        return Err(e);
+                    }
+                    Ok(None) | Err(_) => {}
+                }
+            }
             if kind == Blend::Round && in_turn == InTurn::No {
                 let keep_edges =
                     edges.len() == 1 && options.edge_overflow == EdgeOverflow::KeepEdges;
