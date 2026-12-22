@@ -10,12 +10,21 @@ def scale(rel=None):
     struct.pack_into("<i", b, 20, rel); return u.DisplayConfigSetDeviceInfo(b)
 for port, args in ((47931, []), (47932, ["--safe-mode"])):
     mode = "safe" if args else "normal"; print("=====", mode); a = App(exe, port, *args); time.sleep(12); T = mode + "-"
-    main = a.windows()[0]; a.run("drawing.open", drawing="Sheet drawing", reply="short"); time.sleep(5)
+    main = a.windows()[0]; u.SetForegroundWindow(w.HWND(main["h"])); time.sleep(1); click(512, main["rect"][3] - 193); time.sleep(8); a.show(T + "number")
     u.SetForegroundWindow(w.HWND(main["h"])); time.sleep(1); click(221, 181); time.sleep(3); click(296, 348); time.sleep(6); ws = a.show(T + "0-panel-out"); check(len(ws) == 2, mode + ": the panel popped out by mouse"); ph = next((x["h"] for x in ws if x["h"] != main["h"]), None)
-    a.run("tab.view.move_to_window", view=1, window="new"); time.sleep(6); view = next(x for x in a.windows() if x["h"] not in (main["h"], ph))
+    if ph:  # the panel opens over the TEST 2 button: drag it aside by its title bar, as the page says
+        r = next(x for x in ws if x["h"] == ph)["rect"]; x, y = r[0] + 150, r[1] + 16; u.SetCursorPos(x, y); time.sleep(.3); u.mouse_event(2, 0, 0, 0, 0)
+        for k in range(1, 21): u.SetCursorPos(x - (r[0] + 6) * k // 20, y); time.sleep(.05)
+        u.mouse_event(4, 0, 0, 0, 0); time.sleep(3); ws = a.show(T + "0b-panel-dragged"); q = next(x for x in ws if x["h"] == ph)["rect"]; check(q[0] < r[0] - 200, f"{mode}: the panel follows the drag {r} {q}")
+    u.SetForegroundWindow(w.HWND(main["h"])); time.sleep(1); click(512, main["rect"][3] - 190); time.sleep(6); view = next((x for x in a.windows() if x["h"] not in (main["h"], ph)), None); check(view, mode + ": TEST 2 opened the second window")
+    if not view: a.show(T + "no-view"); a.call("app.quit", force=True); continue
     time.sleep(6); ws = a.show(T + "1-both"); panel = [x for x in ws if x["h"] == ph]; check(len(ws) == 3 and panel, mode + ": three windows open")
     if panel:
         check(all(x["colours"] > 50 for x in ws), mode + ": none is blank")
+        z = [x["h"] for x in ws]; u.SetForegroundWindow(w.HWND(main["h"])); time.sleep(1); click(main["rect"][0] + 30, main["rect"][3] - 20); time.sleep(3); z = [x["h"] for x in a.show(T + "1b-main-clicked")]
+        check(z and z[-1] == main["h"], mode + ": both stay above the main window when it is clicked")
+        u.ShowWindow(w.HWND(main["h"]), 6); time.sleep(4); seen = [x["h"] for x in a.windows() if x["rect"][0] > -20000]; check(not seen, f"{mode}: both go with the minimized main window {seen}")
+        u.ShowWindow(w.HWND(main["h"]), 9); time.sleep(5); check(len([x for x in a.show(T + "1c-restored") if x["rect"][0] > -20000]) == 3, mode + ": all three come back")
         lo, now, hi = scale(); print("scale steps", lo, now, hi)
         if hi > now:
             for step in (min(now + 2, hi), now):
