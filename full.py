@@ -11,11 +11,11 @@ def scale(rel=None):
 for port, args in ((47931, []), (47932, ["--safe-mode"])):
     mode = "safe" if args else "normal"; print("=====", mode); a = App(exe, port, *args); time.sleep(12); T = mode + "-"
     main = a.windows()[0]; a.run("drawing.open", drawing="Sheet drawing", reply="short"); time.sleep(5)
-    a.run("tab.view.move_to_window", view=1, window="new"); time.sleep(6); ws = a.windows(); view = next(x for x in ws if x["h"] != main["h"])
-    a.run("panel.popout", target="browser", destination=dict(type="new_section", section="test-pop", index=0, size=dict(width=280, height=320), location=dict(type="window", host="test-host", origin=dict(x=620, y=120), return_to=dict(zone="left", index=0, size=dict(width=250, height=320), collapsed=False))))
-    time.sleep(6); ws = a.show(T + "1-both"); panel = [x for x in ws if x["h"] not in (main["h"], view["h"])]; check(len(ws) == 3 and panel, mode + ": three windows open")
+    u.SetForegroundWindow(w.HWND(main["h"])); time.sleep(1); click(221, 181); time.sleep(3); click(296, 348); time.sleep(6); ws = a.show(T + "0-panel-out"); check(len(ws) == 2, mode + ": the panel popped out by mouse"); ph = next((x["h"] for x in ws if x["h"] != main["h"]), None)
+    a.run("tab.view.move_to_window", view=1, window="new"); time.sleep(6); view = next(x for x in a.windows() if x["h"] not in (main["h"], ph))
+    time.sleep(6); ws = a.show(T + "1-both"); panel = [x for x in ws if x["h"] == ph]; check(len(ws) == 3 and panel, mode + ": three windows open")
     if panel:
-        ph = panel[0]["h"]; check(all(x["colours"] > 50 for x in ws), mode + ": none is blank")
+        check(all(x["colours"] > 50 for x in ws), mode + ": none is blank")
         lo, now, hi = scale(); print("scale steps", lo, now, hi)
         if hi > now:
             for step in (min(now + 2, hi), now):

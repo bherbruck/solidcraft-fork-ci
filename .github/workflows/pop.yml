@@ -16,7 +16,7 @@ jobs:
         with: { name: SolidCraft-Windows-test, path: exe, run-id: 51003681765, github-token: "${{ github.token }}" }
       - run: |
           pip install --only-binary :all: pillow==12.0.0
-          python explore.py
+          python full.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: shots, path: shots, retention-days: 5 }
