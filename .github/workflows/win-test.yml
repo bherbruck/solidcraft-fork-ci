@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: 714e7b1dae90f8960d005bd41834ff808d954902, path: src, persist-credentials: false }
+        with: { ref: 758afce030947d792c65b7da9cd5a9e62892a9db, path: src, persist-credentials: false }
       - run: |
           rustup toolchain install
           cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
