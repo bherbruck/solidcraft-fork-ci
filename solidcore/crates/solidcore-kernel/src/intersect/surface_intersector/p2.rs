@@ -1000,6 +1000,19 @@ impl SurfaceIntersector<'_> {
         let Some(first) = pnts.first() else {
             return Ok(());
         };
+        eprintln!("DIAG trace tol {:e} n {} dom {:?}", self.this_approx_tol_3d, pnts.len(), self.uv_domains);
+        let mut before = first.crv_pos();
+        for p in &pnts {
+            let q = p.crv_pos();
+            eprintln!(
+                "DIAG  {:.9} {:.9} {:.9} t {:.9} uv0 {:.12} {:.12} uv1 {:.12} {:.12} step {:.3e} dev {:.2e} corner {} {:?}",
+                q.x, q.y, q.z, p.curve_parameter,
+                p.uv_pos(SrfIndex::First).x, p.uv_pos(SrfIndex::First).y,
+                p.uv_pos(SrfIndex::Second).x, p.uv_pos(SrfIndex::Second).y,
+                q.distance(before), p.deviation, p.corner, p.point_type
+            );
+            before = q;
+        }
 
         // fix (WR-76): a trace that stopped at its start point because its first span lies
         // on a found curve leaves a point of that curve, not a touching point

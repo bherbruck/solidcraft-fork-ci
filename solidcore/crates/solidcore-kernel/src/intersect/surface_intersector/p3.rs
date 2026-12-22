@@ -1745,6 +1745,7 @@ impl SurfaceIntersector<'_> {
                     }
                 }
             }
+            eprintln!("DIAG start {id:?} {:?} {:?} on {} tol {:e} -> {moved:?}", start.crv_pos(), start.point_type, start.is_on_domain_side(SrfIndex::First) || start.is_on_domain_side(SrfIndex::Second), self.this_approx_tol_3d);
             let Some(uvs) = moved else {
                 continue;
             };
