@@ -546,7 +546,10 @@ fn widest_gap_middle(k: &Kernel, b: &Brep, f: FaceId, edges: &[EdgeId]) -> Resul
         };
         spans.push(bounds);
     }
-    Ok(widest_free_span_middle(spans, u0, u1))
+    let was = old_choice(spans.clone(), u0, u1);
+    let now = widest_free_span_middle(spans.clone(), u0, u1);
+    eprintln!("SEAMGAP {} [{u0} {u1}] spans {spans:?} old {was:?} new {now:?}", if was == now { "same" } else { "DIFFER" });
+    Ok(now)
 }
 
 /// The middle of the widest gap that the u spans `spans` leave in the domain `[u0, u1]`
@@ -586,6 +589,20 @@ fn widest_free_span_middle(mut spans: Vec<(f64, f64)>, u0: f64, u1: f64) -> Opti
         (true, true) => {}
     }
     best.map(|(a, z)| a + (z - a) / 2.0)
+}
+
+fn old_choice(mut spans: Vec<(f64, f64)>, u0: f64, u1: f64) -> Option<f64> {
+    spans.sort_by(|a, z| a.0.total_cmp(&z.0));
+    let mut best: Option<(f64, f64)> = None;
+    let mut reached = u0;
+    for (lo, hi) in spans {
+        if lo > reached && best.is_none_or(|(a, z)| lo - reached > z - a) {
+            best = Some((reached, lo));
+        }
+        reached = reached.max(hi);
+    }
+    best.filter(|&(a, z)| a > u0 && z < u1 && z > a)
+        .map(|(a, z)| a + (z - a) / 2.0)
 }
 
 /// The u extent of a trim curve, from its certified box over its whole interval.
