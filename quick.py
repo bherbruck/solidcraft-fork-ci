@@ -2,6 +2,7 @@
 from lib import *
 from PIL import ImageChops
 src = open("tl.py").read(); exec(src[src.index("@ctypes.WINFUNCTYPE"):src.index("def watch")])
+def fg(): return u.GetForegroundWindow()
 port = 47930; which = {"0.69.2": next(pathlib.Path("old").rglob("solidcraft.exe")), "new": pathlib.Path("exe/solidcraft.exe")}
 for ver, exe in which.items():
     for wins in (1, 2):
