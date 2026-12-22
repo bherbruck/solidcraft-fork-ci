@@ -4526,6 +4526,16 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         extend: bool,
     },
+    /// A surface body trimmed back from its outline by `distance` measured along the
+    /// face, the surface unchanged (#34969): what is left is the region of the face at least
+    /// that far from every edge (an outline offset inwards, rounded where the face turns in),
+    /// the regions `keep` points (in the body's own frame) lie in.
+    SurfaceInset {
+        body: BodyName,
+        #[walk(length = "Distance")]
+        distance: Expr,
+        keep: Vec<Position>,
+    },
     /// A rolling-ball fillet between two surface bodies (#769): `a` and `b` each name one face
     /// of a surface body, by a point on it; the two bodies cut each other where their surfaces
     /// meet, each keeping the side its point is on (`extend` extends one that stops short of the
@@ -6337,6 +6347,7 @@ impl FeatureKind {
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
             FeatureKind::SurfaceTrim { .. } => "TrimFeature",
+            FeatureKind::SurfaceInset { .. } => "InsetFeature",
             FeatureKind::SurfaceFillet { .. } => "SurfaceFilletFeature",
             FeatureKind::SurfaceChamfer { .. } => "SurfaceChamferFeature",
             FeatureKind::SurfaceExtend { .. } => "ExtendFeature",
@@ -6461,6 +6472,7 @@ impl FeatureKind {
             FeatureKind::EditFace { .. } => "edit_face",
             FeatureKind::SurfaceMorph { .. } => "surface_morph",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
+            FeatureKind::SurfaceInset { .. } => "surface_inset",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
             FeatureKind::SurfaceChamfer { .. } => "surface_chamfer",
             FeatureKind::Move { .. } => "move",
@@ -6576,6 +6588,7 @@ impl FeatureKind {
             "StitchFeature" => "stitch",
             "ThickenFeature" => "thicken",
             "TrimFeature" => "surface_trim",
+            "InsetFeature" => "surface_inset",
             "SurfaceFilletFeature" => "surface_fillet",
             "SurfaceChamferFeature" => "surface_chamfer",
             "ExtendFeature" => "surface_extend",
@@ -6709,6 +6722,7 @@ impl FeatureKind {
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
             FeatureKind::SurfaceTrim { .. } => DefaultFeatureKind::Trim,
+            FeatureKind::SurfaceInset { .. } => DefaultFeatureKind::Inset,
             FeatureKind::SurfaceFillet { .. } => DefaultFeatureKind::SurfaceFillet,
             FeatureKind::SurfaceChamfer { .. } => DefaultFeatureKind::SurfaceChamfer,
             FeatureKind::SurfaceExtend { .. } => DefaultFeatureKind::Extend,
@@ -6969,6 +6983,7 @@ define_default_feature_kinds!(
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),
     Trim => ("Trim", "feature_name.Trim", Some("ui.trim")),
+    Inset => ("Inset", "feature_name.Inset", Some("cmd.surface_inset")),
     SurfaceFillet => ("SurfaceFillet", "feature_name.SurfaceFillet", Some("cmd.surface_fillet")),
     SurfaceChamfer => ("SurfaceChamfer", "feature_name.SurfaceChamfer", Some("cmd.surface_chamfer")),
     Extend => ("Extend", "feature_name.Extend", Some("ui.extend")),

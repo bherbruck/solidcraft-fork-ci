@@ -108,15 +108,63 @@ pub fn offset_on_face_to(
             out
         }
     };
-    let mut out = FaceOffset { curves: Vec::new(), deviation: 0.0, clipped: false, edge_at };
+    let mut out = offset_sources(&on, &sheet, sources, distance, tolerance)?;
+    out.edge_at = edge_at;
+    if out.curves.is_empty() {
+        return Err(KernelError::Invalid(format!("offset curve: at {distance} mm the offset runs off the face everywhere; use a smaller distance")));
+    }
+    Ok(out)
+}
+
+/// The offset of the edge `edge` of face `face` of `body` into the face by `distance` (mm, > 0)
+/// along it, within `tolerance`: [`offset_on_face`] from that edge, picked by its index rather
+/// than a point near it, the side the face is on voted as there. Its pieces on the face, none
+/// where the offset runs off the face everywhere. Inset Surface offsets each edge of a face so.
+pub(crate) fn offset_edge_into_face(body: &Body, face: usize, edge: usize, forward: bool, distance: f64, tolerance: f64) -> Result<FaceOffset> {
+    if !(distance.is_finite() && distance > 0.0 && tolerance.is_finite() && tolerance > 0.0) {
+        return Err(KernelError::Invalid("offset curve: the distance and the tolerance must be positive numbers".into()));
+    }
+    let trims = FaceTrims::new(body, face)?;
+    let sheet = crate::surfaces::face_sheet(body, face)?;
+    let size = body.size().max(1e-9);
+    let on = OnFace { trims: &trims, accept: size * 1e-6 + 1e-6, eps: trims.widths(size * 1e-6 + 1e-7) };
+    let e = body.record().edges.get(edge).ok_or_else(|| KernelError::Invalid(format!("offset curve: the body has no edge {edge}")))?;
+    let mut s = Source { curve: e.parameters().clone(), range: e.interval, side: if forward { OffsetSide::Left } else { OffsetSide::Right } };
+    s.side = on.edge_side(&s, sheet.record(), (size * 1e-3).min(0.5 * distance))?;
+    offset_sources(&on, &sheet, vec![s], distance, tolerance)
+}
+
+/// The offsets of `sources` by `distance` along the one-face `sheet`, cut to the face `on`
+/// reads: the runs whose geodesics stay on the surface where some leave it, each piece cut where
+/// it crosses the face's boundary. Empty where every piece lies off the face.
+///
+/// On a flat face whose runs are refused (at the end of a run a geodesic stops at the side of the
+/// surface's box, a little short of the distance: on a small face with a slanted edge that is
+/// past the tolerance), the whole source is offset on a wider sheet of the same plane, which no
+/// geodesic leaves, and cut to the face like any other.
+fn offset_sources(on: &OnFace<'_>, face: &Body, sources: Vec<Source>, distance: f64, tolerance: f64) -> Result<FaceOffset> {
+    let mut out = FaceOffset { curves: Vec::new(), deviation: 0.0, clipped: false, edge_at: None };
+    let sheet = face.record();
     for s in sources {
-        let offset = |range: [f64; 2]| solidcore_ops::curve::offset_on_surface_over(&s.curve, range, sheet.record(), distance, s.side, tolerance);
+        let offset_on =
+            |sheet: &brep::Brep, range: [f64; 2]| solidcore_ops::curve::offset_on_surface_over(&s.curve, range, sheet, distance, s.side, tolerance);
+        let offset = |range: [f64; 2]| offset_on(sheet, range);
         let offsets = match offset(s.range) {
             Ok(o) => vec![o],
             // Some geodesics leave the face's surface: the runs of the source whose geodesics stay.
             Err(e) if leaves_surface(&e) => {
                 out.clipped = true;
-                staying_runs(&s, sheet.record(), distance)?.into_iter().map(|r| offset(r).map_err(refused)).collect::<Result<Vec<_>>>()?
+                let runs = staying_runs(&s, sheet, distance)
+                    .and_then(|runs| runs.into_iter().map(|r| offset(r).map_err(refused)).collect::<Result<Vec<_>>>());
+                match runs {
+                    Ok(runs) => runs,
+                    Err(e @ KernelError::Stopped(_)) => return Err(e),
+                    Err(e) => match wider_plane(face, distance)?.map(|wide| offset_on(wide.record(), s.range).map_err(refused)) {
+                        Some(Ok(whole)) => vec![whole],
+                        Some(Err(stop @ KernelError::Stopped(_))) => return Err(stop),
+                        _ => return Err(e),
+                    },
+                }
             }
             Err(e) => return Err(refused(e)),
         };
@@ -128,10 +176,25 @@ pub fn offset_on_face_to(
             out.curves.extend(pieces.into_iter().map(|r| (o.curve.clone(), r)));
         }
     }
-    if out.curves.is_empty() {
-        return Err(KernelError::Invalid(format!("offset curve: at {distance} mm the offset runs off the face everywhere; use a smaller distance")));
-    }
     Ok(out)
+}
+
+/// The plane of the one-face sheet `face` as a square sheet that reaches past every one of its
+/// points by more than `distance`; none where the face is not flat or the sheet can't be made. A
+/// stop is passed on.
+fn wider_plane(face: &Body, distance: f64) -> Result<Option<Body>> {
+    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    let r = face.record();
+    let (Some(f), Some(at)) = (r.faces.first(), r.vertices.first()) else { return Ok(None) };
+    let brep::Surface::Plane { u_axis, v_axis, .. } = f.surface else { return Ok(None) };
+    let plane = Plane { origin: at.point.into(), x: u_axis.into(), y: v_axis.into() };
+    let w = 2.0 * (face.size() + distance);
+    let outer = Loop2::polygon(&[Vec2::new(-w, -w), Vec2::new(w, -w), Vec2::new(w, w), Vec2::new(-w, w)]);
+    match crate::patch_region(&plane, &Region2 { outer, holes: Vec::new() }) {
+        Ok(wide) => Ok(Some(wide)),
+        Err(e @ KernelError::Stopped(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The kernel's refusal of a geodesic that runs out of the surface's parameter box.
@@ -202,6 +265,8 @@ pub(crate) fn probe([a, b]: [f64; 2], k: usize) -> f64 {
 fn refused(e: solidcore_ops::Error) -> KernelError {
     match e {
         solidcore_ops::Error::Argument => KernelError::Invalid("offset curve: the kernel does not take this curve or distance".into()),
+        // Stopped work is no refusal of the curve: passed on as a stop.
+        e if crate::body::ops_stopped(&e) => crate::body::ops_failure("offset curve", e),
         other => KernelError::Invalid(format!("offset curve: {other}")),
     }
 }
