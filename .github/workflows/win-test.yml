@@ -1,7 +1,7 @@
 name: win-test
 on:
   push:
-    branches: ["agent-check/win-test-36214"]
+    branches: ["agent-check/win-test-3b"]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: e43f568f7133776313494b4cbe8e2f3d608f8bed, path: src, persist-credentials: false }
+        with: { ref: d5bf0fb1fa1de5b0f2c77f14abaacb68ebc9b5fa, path: src, persist-credentials: false }
       - run: |
           rustup toolchain install
           cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
