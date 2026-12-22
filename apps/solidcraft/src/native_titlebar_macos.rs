@@ -46,3 +46,8 @@ pub fn install(window: &dyn HasWindowHandle) -> bool {
     }
     true
 }
+
+/// Scratch: must fail on a Mac only.
+pub fn broken() -> u32 {
+    "not a number"
+}
