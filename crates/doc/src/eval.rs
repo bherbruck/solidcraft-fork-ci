@@ -34447,7 +34447,7 @@ fn eval_feature(
     // A Chamfer is always built again: the kernel counts what this thread kept, and a chamfer over
     // several bodies blends them on others.
     let kept =
-        forced || matches!(f.kind, FeatureKind::Chamfer { .. }) || overflow_scope.as_ref().is_some_and(kernel::FilletOverflowScope::kept_edges);
+        forced || overflow_scope.as_ref().is_some_and(kernel::FilletOverflowScope::kept_edges);
     // (a cancelled evaluation stops the retry at the kernel's next check, as it stopped the first)
     if let (Err(_), Some((st0, warning0)), true) = (&result, before_keeping, kept) {
         let _rolling = kernel::fillet_overflow_scope(kernel::FilletOverflow::RollPast);
