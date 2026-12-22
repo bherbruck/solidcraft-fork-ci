@@ -14,7 +14,7 @@ def call(method, **params):
     global n; n += 1; f.write(json.dumps(dict(id=n, method=method, params=params, token=token)) + "\n"); f.flush(); r = json.loads(f.readline())
     print(method, "ok" if r.get("ok") else json.dumps(r)[:400], flush=True); return r.get("result")
 time.sleep(15); call("ui.screenshot", path=str(shots / "1-start.png"))
-call("engine.execute", command="drawing.open", params=dict(drawing="Sheet drawing", reply="short")); time.sleep(8)
+call("ui.click", widget="TEST: open the sheet"); time.sleep(8)
 call("ui.screenshot", path=str(shots / "2-sheet.png")); call("engine.execute", command="file.new", params={}); time.sleep(4)
 call("ui.screenshot", path=str(shots / "3-closed.png")); call("app.quit", force=True)
 print("exit", p.wait(60)); print((shots / "log.txt").read_text(errors="replace")[-2500:]); print("settings beside the exe:", (d / "test-settings").is_dir())

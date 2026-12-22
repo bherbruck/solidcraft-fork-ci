@@ -15,14 +15,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: 0e6e7925b7d29277c4951783dd6ed8b8f97bb2f4, path: src, persist-credentials: false }
+        with: { ref: b8005c1f10efcea92524684a1fdde2e6e53d56f6, path: src, persist-credentials: false }
       - run: |
           rustup toolchain install
           cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
         working-directory: src
       - run: |
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item src/target/x86_64-pc-windows-msvc/profiling/solidcraft.exe, tools/sheet-test.sc, src/LICENSE*, src/THIRD-PARTY-LICENSES.txt out
+          Copy-Item src/target/x86_64-pc-windows-msvc/profiling/solidcraft.exe, tools/sheet-test.sc, tools/safe-graphics.cmd, src/LICENSE*, src/THIRD-PARTY-LICENSES.txt out
           Get-ChildItem out; Get-FileHash out/solidcraft.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: SolidCraft-Windows-test, path: out, retention-days: 7, if-no-files-found: error }
