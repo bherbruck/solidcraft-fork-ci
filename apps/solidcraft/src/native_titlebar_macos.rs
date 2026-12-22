@@ -46,3 +46,5 @@ pub fn install(window: &dyn HasWindowHandle) -> bool {
     }
     true
 }
+
+// Scratch: a harmless change to a macOS file.
