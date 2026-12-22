@@ -8,6 +8,14 @@ def scale(rel=None):
     b = ctypes.create_string_buffer(struct.pack("<iI", -3 if rel is None else -4, size) + pa.raw[:12] + b"\0" * (size - 20), size)
     if rel is None: e = u.DisplayConfigGetDeviceInfo(b); return struct.unpack_from("<iii", b.raw, 20)
     struct.pack_into("<i", b, 20, rel); return u.DisplayConfigSetDeviceInfo(b)
+def clear_desk():  # the runner's own console windows would cover ours in the pictures
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(h, _):
+        n = ctypes.create_unicode_buffer(99); u.GetClassNameW(w.HWND(h), n, 99)
+        if n.value in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS") and u.IsWindowVisible(w.HWND(h)): print("hide", n.value); u.ShowWindow(w.HWND(h), 0)
+        return True
+    u.EnumWindows(each, 0)
+clear_desk()
 for port, args in ((47931, []), (47932, ["--safe-mode"])):
     mode = "safe" if args else "normal"; print("=====", mode); a = App(exe, port, *args); time.sleep(12); T = mode + "-"
     main = a.windows()[0]; u.SetForegroundWindow(w.HWND(main["h"])); time.sleep(1); click(512, main["rect"][3] - 193); time.sleep(8); a.show(T + "number")
