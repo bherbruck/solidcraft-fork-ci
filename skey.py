@@ -2,6 +2,12 @@
 import sys
 from lib import *
 from PIL import ImageChops
+@ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+def each(h, _):
+    n = ctypes.create_unicode_buffer(99); u.GetClassNameW(w.HWND(h), n, 99)
+    if n.value in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS") and u.IsWindowVisible(w.HWND(h)): u.ShowWindow(w.HWND(h), 0)
+    return True
+u.EnumWindows(each, 0)
 bad = []; port = 47990
 def check(ok, what): print("PASS" if ok else "FAIL", what, flush=True); ok or bad.append(what)
 def key(vk): u.keybd_event(vk, 0, 0, 0); time.sleep(.05); u.keybd_event(vk, 0, 2, 0)
@@ -12,7 +18,7 @@ for tag, args in (("normal", ()), ("safe", ("--safe-mode",))):
     u.SetCursorPos(1015, 740); time.sleep(5)
     # The search area of each window, below its title bar.
     area = {"main": (460, 40, 985, 325), "second": (460, 385, 985, 700)}
-    def grab(name): g = ImageGrab.grab().convert("RGB"); g.save(shots / f"{tag}-{name}.png"); return g
+    def grab(name): ImageGrab.grab(); time.sleep(.5); g = ImageGrab.grab().convert("RGB"); g.save(shots / f"{tag}-{name}.png"); return g
     def changed(p, q): return {k: sum(1 for v in ImageChops.difference(p.crop(b), q.crop(b)).convert("L").getdata() if v > 12) for k, b in area.items()}
     for here, there, h in (("second", "main", second), ("main", "second", main)):
         u.SetForegroundWindow(w.HWND(h)); time.sleep(3); before = grab(f"{here}-0-before"); key(0x53); time.sleep(6); c = changed(before, grab(f"{here}-1-S"))
@@ -20,5 +26,9 @@ for tag, args in (("normal", ()), ("safe", ("--safe-mode",))):
         for vk in b"HOLE": key(vk); time.sleep(.2)
         time.sleep(4); c = changed(before, grab(f"{here}-2-typed")); check(c[there] < 300, f"{tag}: typing stays in the {here} window ({c})")
         key(0x1B); time.sleep(6); c = changed(before, grab(f"{here}-3-esc")); check(max(c.values()) < 300, f"{tag}: Esc closes it ({c})")
+    for here, there, h, y in (("second", "main", second, 345), ("main", "second", main, 0)):
+        u.SetForegroundWindow(w.HWND(h)); u.SetCursorPos(890, y + 57); time.sleep(4); before = grab(f"{here}-4-before"); click(890, y + 57); time.sleep(5); c = changed(before, grab(f"{here}-5-click"))
+        check(c[here] > 5000, f"{tag}: a click opens the search in the {here} window ({c})"); check(c[there] < 300, f"{tag}: and not in the {there} window ({c})")
+        key(0x1B); time.sleep(5); c = changed(before, grab(f"{here}-6-esc")); check(max(c.values()) < 300, f"{tag}: Esc closes it ({c})"); u.SetCursorPos(1015, 740); time.sleep(3)
     a.call("app.quit", force=True); check(a.p.wait(60) == 0, f"{tag}: quits")
 sys.exit(1 if bad else 0)
