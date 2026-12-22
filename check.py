@@ -1,6 +1,6 @@
 """Walks the owner's page on this runner: plain start with the test drawing, first sheet, close, quit."""
 import json, os, pathlib, secrets, socket, subprocess, time, sys
-d = pathlib.Path(sys.argv[1]).resolve(); shots = pathlib.Path("shots").resolve(); shots.mkdir()
+d = pathlib.Path(sys.argv[1]).resolve(); shots = pathlib.Path("shots").resolve(); shots.mkdir(exist_ok=True)
 print("segment heap in the exe:", b"SegmentHeap" in (d / "solidcraft.exe").read_bytes())
 token = secrets.token_hex(32); env = dict(os.environ, SOLIDCRAFT_CONTROL_TOKEN=token, SOLIDCRAFT_CRASH_DIR=str(shots / "crashes"))
 p = subprocess.Popen([str(d / "solidcraft.exe"), "--control", "47911"], stderr=open(shots / "log.txt", "wb"), env=env); end = time.time() + 180

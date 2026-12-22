@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: 758afce030947d792c65b7da9cd5a9e62892a9db, path: src, persist-credentials: false }
+        with: { ref: e29db738d7e192ae82f0b97ed647aefd0b996fc3, path: src, persist-credentials: false }
       - run: |
           rustup toolchain install
           cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
@@ -36,6 +36,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with: { name: SolidCraft-Windows-test, path: exe }
       - run: python check.py exe
+      - if: always()
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          python full.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: shots, path: shots, retention-days: 5 }
