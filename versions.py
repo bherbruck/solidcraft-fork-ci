@@ -17,7 +17,7 @@ for port, v in ((47951, "main"), (47952, "fix"), (47953, "main"), (47954, "fix")
     def count(label):
         """Changed pictures per second in each window's own search corner, with nothing touched."""
         u.SetCursorPos(1015, 740); time.sleep(3); now = {x["h"]: x["rect"] for x in a.windows()}; grabs = []; t = time.time()
-        while time.time() - t < 5: grabs.append(ImageGrab.grab(bbox=(640, 0, 1024, 720)).convert("RGB"))
+        while time.time() - t < 5: grabs.append(ImageGrab.grab(bbox=(640, 0, 1024, 720)).convert("RGB")); time.sleep(.015)
         for who, x in (("main window", main), ("second window", second)):
             if not x or x["h"] not in now: print(f"  {v} {label}: no {who}"); continue
             l, top, r, bot = now[x["h"]]; box = (max(0, r - 260 - 640), max(0, top + 85), min(384, r - 640), min(720, top + 330))
@@ -37,5 +37,8 @@ for port, v in ((47951, "main"), (47952, "fix"), (47953, "main"), (47954, "fix")
         l, t0, r, b = view["rect"]; u.SetForegroundWindow(w.HWND(view["h"])); time.sleep(1)
         for vk, name in ((0x45, "E"),): u.keybd_event(vk, 0, 0, 0); u.keybd_event(vk, 0, 2, 0); time.sleep(3); print(f"  {v}: key {name} in the second window ->", json.dumps(state())[:300], flush=True); ImageGrab.grab().save(shots / f"{port}-{v}-key-{name}.png")
         for _ in range(2): u.keybd_event(0x1B, 0, 0, 0); u.keybd_event(0x1B, 0, 2, 0); time.sleep(1)
-        click(l + 808, t0 + 95); time.sleep(3); print(f"  {v}: click on Plane, where the list shows ->", json.dumps(state())[:300], flush=True); ImageGrab.grab().save(shots / f"{port}-{v}-click.png")
+        click(l + 857, t0 + 95); time.sleep(3); print(f"  {v}: click on Plane, where the list shows ->", json.dumps(state())[:300], flush=True); ImageGrab.grab().save(shots / f"{port}-{v}-click.png")
+        for _ in range(2): u.keybd_event(0x1B, 0, 0, 0); u.keybd_event(0x1B, 0, 2, 0); time.sleep(1)
+        u.keybd_event(0x53, 0, 0, 0); u.keybd_event(0x53, 0, 2, 0); time.sleep(2); count("search opened with S")
+        u.keybd_event(0x1B, 0, 0, 0); u.keybd_event(0x1B, 0, 2, 0); count("search closed again")
     a.call("app.quit", force=True); a.p.wait(60)
