@@ -2,9 +2,9 @@
 //! inserted design) mirrors each body where it is shown. Before, it mirrored the component's own
 //! geometry and put the copy in the active component, so the copy lost the placement.
 
-use serde_json::{Value, json};
-use solidcore_record::Vec3;
-use solidcraft_geom::tess::EvaluateMesh as _;
+use serde_json::Value;
+use solidcraft_derive::json;
+use solidcraft_kernel::api::record::Vec3;
 
 use super::run;
 use crate::*;
@@ -279,7 +279,10 @@ fn assert_as_evaluated_afresh(s: &Session) {
         assert!(x.edges.iter().flatten().zip(y.edges.iter().flatten()).all(|(p, q)| p.dist(*q) < 1e-7), "{}: edges", a.name);
         assert_same_surface(&x, &y, &a.name);
         // A plan's ties fall by the pose it was made at.
-        let (x, y) = (a.display_plan().unwrap().evaluate_mesh(), b.display_plan().unwrap().evaluate_mesh());
+        let (x, y) = (
+            solidcraft_kernel::evaluate::plan_mesh(&a.display_plan().unwrap()).unwrap(),
+            solidcraft_kernel::evaluate::plan_mesh(&b.display_plan().unwrap()).unwrap(),
+        );
         assert_eq!(x.triangles.len(), y.triangles.len(), "{}: plan", a.name);
         assert_same_surface(&x, &y, &a.name);
     }
@@ -744,4 +747,82 @@ fn mirror_warns_for_bare_pick_even_when_another_placement_is_qualified() {
     assert_eq!(copies.len(), 2, "{r}");
     assert_box(world_box(&s, &copies[0]), mirrored_yz(&s, "Bolt (2)"));
     assert_box(world_box(&s, &copies[1]), mirrored_yz(&s, "Bolt (2) (Part:2)"));
+}
+
+/// An explicit placement on a mirror must not fall back to a same-named body in the root component
+/// (neither a plain root body nor an unrelated root pattern copy).
+#[test]
+fn mirror_explicit_placement_is_not_shadowed_by_same_named_root_body() {
+    let mut s = Session::default();
+    let sub = run(&mut s, "component.create", json!({"name": "SubAsm", "grounded": false}));
+    let occ = sub["occurrence"].as_u64().unwrap();
+    run(&mut s, "solid.box", json!({"corner": [40, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "Pin"}));
+    run(&mut s, "component.activate", json!({"component": 0}));
+    run(&mut s, "occurrence.move", json!({"occurrence": occ, "translate": [0, 20, 0]}));
+
+    run(&mut s, "solid.box", json!({"corner": [10, -30, 0], "length": 10, "width": 10, "height": 10, "body_name": "Clamp"}));
+    run(&mut s, "solid.pattern.rectangular", json!({"bodies": ["Clamp"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 25}));
+
+    let mirror = run(&mut s, "solid.mirror", json!({"bodies": ["Pin"], "plane": "YZ"}))["feature"].as_u64().unwrap();
+    assert!(s.model.result(mirror).unwrap().error.is_none());
+
+    // 1) Plain root body paired with `[occ]` must be reported lost instead of mirroring root Clamp.
+    if let Some(f) = std::sync::Arc::make_mut(&mut s.doc).feature_mut(mirror)
+        && let solidcraft_doc::FeatureKind::Mirror { bodies, placements, .. } = &mut f.kind
+    {
+        *bodies = vec!["Clamp".into()];
+        *placements = vec![vec![occ]];
+    }
+    s.refresh();
+    let err_root = s.model.result(mirror).and_then(|r| r.error.as_deref()).unwrap_or("");
+    assert!(err_root.contains("no longer shows it"), "plain root body must not shadow explicit placement: {err_root:?}");
+
+    // 2) Unrelated root pattern copy paired with `[occ]` must also be reported lost.
+    if let Some(f) = std::sync::Arc::make_mut(&mut s.doc).feature_mut(mirror)
+        && let solidcraft_doc::FeatureKind::Mirror { bodies, placements, .. } = &mut f.kind
+    {
+        *bodies = vec!["Clamp (2)".into()];
+        *placements = vec![vec![occ]];
+    }
+    s.refresh();
+    let err_copy = s.model.result(mirror).and_then(|r| r.error.as_deref()).unwrap_or("");
+    assert!(err_copy.contains("no longer shows it"), "root pattern copy must not shadow explicit placement: {err_copy:?}");
+}
+
+/// A Thicken that cuts or joins builds its slab from the mirrored copy of a sheet in a part a
+/// joint turns: driving the joint moves the copy (a pose-only mirror), so the Thicken is evaluated
+/// again and meets its target where the copy now is. The sheet is 10 × 10 at x 10…20, y 0…10 in
+/// the part, its copy at x -20…-10 over the root's 10 × 10 × 5 block (z -5…0). Thickened 2 mm
+/// down, the cut leaves 500 - 200 = 300; 2 mm up, the join makes 700. Turned 90° about z, the
+/// sheet is at x -10…0, y 10…20 and its copy at x 0…10, y 10…20, clear of the block, which keeps
+/// its 500 (a cut) or holds its own 500 beside the 200 slab (a join). Only the mirror and the
+/// Thicken are evaluated again; a Thicken kept from before would leave the slab where the copy was.
+#[test]
+fn a_thicken_of_a_mirrored_sheet_follows_a_joint_drive() {
+    for (operation, thickness, at_rest, turned) in [("cut", -2, 300.0, 500.0), ("join", 2, 700.0, 700.0)] {
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Arm", "grounded": false}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Sheet sketch"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 0], "p1": [20, 10]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.patch", json!({"sketch": "Sheet sketch", "body_name": "Sheet"}));
+        run(&mut s, "component.activate", json!({"component": 0}));
+        run(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "revolute", "name": "Pan", "a": 0, "b": "Arm", "at": {"occurrence": 0, "point": [0, 0, 0], "z": [0, 0, 1]}}),
+        );
+        let copy = created(&run(&mut s, "solid.mirror", json!({"bodies": ["Sheet"], "plane": "YZ"})));
+        run(&mut s, "solid.box", json!({"corner": [-20, 0, -5], "length": 10, "width": 10, "height": 5, "body_name": "Block"}));
+        run(&mut s, "surface.thicken", json!({"bodies": [copy], "thickness": thickness, "operation": operation, "targets": ["Block"]}));
+        let volume = |s: &Session| s.world_state().unwrap().body("Block").unwrap().measure().unwrap().volume;
+        assert!((volume(&s) - at_rest).abs() < 1e-6, "{operation} at rest: {}", volume(&s));
+        run(&mut s, "joint.drive", json!({"joint": "Pan", "value": 90, "quiet": true}));
+        assert_eq!(s.model.last_recomputed + s.model.last_restored, 2, "the mirror and the {operation} Thicken at 90°");
+        assert!((volume(&s) - turned).abs() < 1e-6, "{operation} at 90°: {}", volume(&s));
+        assert_model_as_evaluated_afresh(&s);
+        run(&mut s, "joint.drive", json!({"joint": "Pan", "value": 0, "quiet": true}));
+        assert!((volume(&s) - at_rest).abs() < 1e-6, "{operation} back at 0°: {}", volume(&s));
+        assert_model_as_evaluated_afresh(&s);
+    }
 }
