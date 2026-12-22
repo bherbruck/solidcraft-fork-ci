@@ -1,0 +1,47 @@
+name: win-close
+on:
+  push:
+    branches: ["agent-check/win-close"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 200
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc, SOLIDCRAFT_GPU: software, SOLIDCRAFT_REQUIRE_GPU: "1", VIEWPORT_TEST_GPU: software, VIEWPORT_TEST_REQUIRE_GPU: "1", CARGO_INCREMENTAL: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "56af2afa4c98b5be48354d748a53c9411ffdf0d2", persist-credentials: false }
+      - run: rustup toolchain install
+      - run: cargo test -p solidcraft-window-gpu --profile ci --locked
+      - run: cargo test -p solidcraft-viewport-gpu --lib --profile ci --locked -- --test-threads=1
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env: { CARGO_INCREMENTAL: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "56af2afa4c98b5be48354d748a53c9411ffdf0d2", persist-credentials: false }
+      - run: |
+          rustup toolchain install
+          cargo build --locked -p solidcraft --profile profiling
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: exe, path: target/profiling/solidcraft.exe, retention-days: 5, if-no-files-found: error }
+  close:
+    needs: app
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe, path: pr }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe, path: base, run-id: 51139410992, github-token: "${{ github.token }}" }
+      - run: |
+          pip install --only-binary :all: pillow==12.0.0
+          python close.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: shots, path: shots, retention-days: 5 }
