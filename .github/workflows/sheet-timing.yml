@@ -4,39 +4,16 @@ on:
     branches: ["agent-check/sheet-timing-32725"]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - { name: main, sha: 033a332f90d996233c7c59d78c1c6448deccb7fe }
-          - { name: pr, sha: a3a26dd8c8ae2188f25c1c375781b3994fabda3b }
-    runs-on: windows-2025
-    timeout-minutes: 240
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: tools, persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: tangency-labs/solidcraft, ref: "${{ matrix.sha }}", path: src, persist-credentials: false }
-      - run: python tools/sheet/probe.py src
-      - run: |
-          rustup toolchain install
-          cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
-        working-directory: src
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "exe-${{ matrix.name }}", path: src/target/x86_64-pc-windows-msvc/profiling/solidcraft.exe, retention-days: 5, if-no-files-found: error }
   measure:
-    needs: build
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { path: exe }
+        with: { path: exe, run-id: 50983949993, github-token: "${{ github.token }}", pattern: "exe-*" }
       - run: python sheet/measure.py 5 "main=$PWD/exe/exe-main/solidcraft.exe" "pr=$PWD/exe/exe-pr/solidcraft.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

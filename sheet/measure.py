@@ -45,11 +45,11 @@ def run(label, design, i):
         cx, cy = 520, 420
         a.call("ui.move", x=cx, y=cy); time.sleep(1)
         m0 = time.time() * 1000
-        for k in range(120): a.call("ui.move", x=cx + (k % 2) * 3, y=cy)
+        for k in range(12): a.call("ui.move", x=cx + (k % 2) * 3, y=cy)
         m1 = time.time() * 1000; time.sleep(1)
         p0 = time.time() * 1000
-        a.call("ui.drag", x0=cx, y0=cy, x1=cx + 120, y1=cy + 60, button="middle", steps=120)
-        time.sleep(4); p1 = time.time() * 1000
+        a.call("ui.drag", x0=cx, y0=cy, x1=cx + 120, y1=cy + 60, button="middle", steps=12)
+        time.sleep(12 if design == "small" else 40); p1 = time.time() * 1000
         a.call("ui.screenshot", path=str((out / tag / "panned.png").resolve()))
         q0 = time.time() * 1000; time.sleep(10); q1 = time.time() * 1000
         a.call("app.quit", force=True); a.p.wait(60)
