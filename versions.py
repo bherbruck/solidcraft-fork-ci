@@ -28,7 +28,13 @@ for port, v in ((47951, "main"), (47952, "fix"), (47953, "main"), (47954, "fix")
     if second:
         for x, y, hgt in ((main, 0, 340), (second, 345, 375)): u.SetWindowPos(w.HWND(x["h"]), 0, 0, y, 1000, hgt, 0x14)
         time.sleep(3); ImageGrab.grab().save(shots / f"{port}-{v}-apart.png"); count("side by side")
-        ws = a.windows()
+        for x, X, y in ((main, 0, 0), (second, 40, 30)): u.SetWindowPos(w.HWND(x["h"]), 0, X, y, 760 if x is main else 720, 570 if x is main else 540, 0x14)
+        time.sleep(3); u.SetCursorPos(1015, 740); time.sleep(3); g = []; t = time.time()
+        while time.time() - t < 3: g.append(ImageGrab.grab(bbox=(0, 0, 800, 600)).convert("RGB")); time.sleep(.005)
+        c = [max(hi for lo, hi in ImageChops.difference(p, q).getextrema()) for p, q in zip(g, g[1:])]; print(f"  {v} two small windows {[x['rect'] for x in a.windows()]}: {len(g)} pictures in 3 s, {sum(k > 12 for k in c)} changed, {sum(k > 0 for k in c)} changed at all", flush=True)
+        for i, k in enumerate([i for i, k in enumerate(c) if k > 12][:6] or [0]): g[k + 1].save(shots / f"{port}-{v}-small-{i}.png")
+        for x, y, hgt in ((main, 0, 340), (second, 345, 375)): u.SetWindowPos(w.HWND(x["h"]), 0, 0, y, 1000, hgt, 0x14)
+        time.sleep(3); ws = a.windows()
     def state():
         a.n += 1; a.f.write(json.dumps(dict(id=a.n, method="ui.inspect", params={}, token=a.token)) + "\n"); a.f.flush(); r = json.loads(a.f.readline())["result"]
         return dict(tool=r["tool"], dialog=(r["dialog"] or {}).get("command", (r["dialog"] or {}).get("title")) if isinstance(r["dialog"], dict) else r["dialog"])
