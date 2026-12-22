@@ -17,6 +17,9 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// The most pixels a picture starts out allowed: 16 Mpx, 64 MiB.
 const MAX_PIXELS: u64 = 1 << 24;
 
+/// Test build only: how long the first picture's set-up and draw took, until the sheet page has shown it.
+pub(crate) static FIRST_SHEET_MS: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+
 /// The maker, one per window device.
 pub(crate) struct MeshPictures {
     device: wgpu::Device,
@@ -272,12 +275,18 @@ impl egui_wgpu::CallbackTrait for Draw {
         _egui_encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        let first = resources.get::<Offscreen>().is_none();
+        if first {
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        }
+        let began = std::time::Instant::now();
         if resources.get::<Offscreen>().is_none() {
             let mut renderer = egui_wgpu::Renderer::new(device, FORMAT, self.options);
             let white = egui::ImageData::Color(Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::WHITE)));
             renderer.update_texture(device, queue, egui::TextureId::default(), &egui::epaint::ImageDelta::full(white, egui::TextureOptions::NEAREST));
             resources.insert(Offscreen(renderer));
         }
+        let made = began.elapsed();
         let Some(Offscreen(renderer)) = resources.get_mut::<Offscreen>() else { return Vec::new() };
         // The device's answer to the draw: popped in the opposite order.
         #[cfg(not(target_arch = "wasm32"))]
@@ -304,6 +313,14 @@ impl egui_wgpu::CallbackTrait for Draw {
             renderer.render(&mut pass, &self.jobs, &screen);
         }
         queue.submit(extra.into_iter().chain([encoder.finish()]));
+        if first {
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            let (made, all) = (made.as_secs_f64() * 1000.0, began.elapsed().as_secs_f64() * 1000.0);
+            eprintln!("PROBE setup {made:.3} {all:.3}");
+            if let Ok(mut told) = FIRST_SHEET_MS.lock() {
+                *told = Some(all);
+            }
+        }
         // A draw the device refused never lands, and the cap drops below half its pixels, as for a
         // refused texture: the next frame's ask for it is refused, and the sheet paints its meshes
         // rather than this texture as wgpu left it.

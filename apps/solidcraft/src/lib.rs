@@ -1758,9 +1758,15 @@ impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
     }
 }
 
+/// Test build only: `name` in the program's own folder.
+fn beside_program(name: &str) -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|folder| folder.join(name))
+}
+
 /// The per-user settings folder: eframe's storage (`app.ron`) and the anti-aliasing preference.
 fn settings_dir() -> Result<Option<std::path::PathBuf>, String> {
-    let selected = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR");
+    // Test build only: settings in a folder beside the program, never the user's own.
+    let selected = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR").or_else(|| beside_program("test-settings").map(Into::into));
     startup::settings_directory(selected.as_deref(), eframe::storage_dir("SolidCraft"))
 }
 
@@ -2029,7 +2035,7 @@ pub fn run() -> eframe::Result {
     let settings = settings_dir().map_err(|error| eframe::Error::AppCreation(error.into()))?;
     // The Mac App Store build reopens files through bookmarks kept here; elsewhere a no-op.
     solidcraft_bookmarks::init(settings.as_ref().map(|d| d.join("bookmarks")));
-    if std::env::var_os("SOLIDCRAFT_SETTINGS_DIR").is_none() {
+    if std::env::var_os("SOLIDCRAFT_SETTINGS_DIR").is_none() && beside_program("test-settings").is_none() {
         adopt_legacy_settings();
     }
     let mut safe_mode = startup::env_on(std::env::var(startup::SAFE_MODE_ENV).ok().as_deref());
@@ -2121,6 +2127,10 @@ pub fn run() -> eframe::Result {
             }
             _ => files.push(a),
         }
+    }
+    // Test build only: a plain double-click opens the test drawing's design.
+    if files.is_empty() && links.is_empty() && !sample && restart.is_none() {
+        files.extend(beside_program("sheet-test.sc").filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()));
     }
     // A start after a crash comes back to the crashed run's designs, not to the files and link the
     // first start was given (opening one may be what crashed it); with no record of them it opens

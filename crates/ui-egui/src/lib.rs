@@ -6851,6 +6851,10 @@ impl SolveApp {
         // Last, over everything drawn: a plugin's tint over the panels, then its pass for the frame.
         #[cfg(not(target_arch = "wasm32"))]
         plugin_tint::end(self, ui.ctx());
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.view_windows.is_child() {
+            self.sheet_test_card(ui.ctx());
+        }
         self.frame_ms = now_ms() - t0;
         frame_watch::step(self, "the rest of the frame");
         render_workspace::displayed::finish(self, ui.ctx());
@@ -7860,3 +7864,37 @@ const STARTED_WITH_VALUES: &[&str] = &[
 /// Command id prefixes `SolveApp::start` handles as a group (Settings profiles open Preferences
 /// on their page), so command search lists their commands too (#9734).
 const STARTED_BY_PREFIX: &[&str] = &["settings.profile."];
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SolveApp {
+    /// Test build only: one button that opens the first sheet, then the time its set-up took.
+    fn sheet_test_card(&mut self, ctx: &egui::Context) {
+        let told = gpu::mesh_picture::FIRST_SHEET_MS.lock().ok().and_then(|ms| *ms);
+        let has_sheet = self.session.doc.drawings.iter().any(|d| d.name == "Sheet drawing");
+        if told.is_none() && !has_sheet {
+            return;
+        }
+        egui::Area::new(egui::Id::new("sheet-test-card")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -150.0]).show(ctx, |ui| {
+            egui::Frame::window(ui.style()).inner_margin(16.0).show(ui, |ui| match told {
+                Some(ms) => {
+                    ui.label(egui::RichText::new(format!("TEST NUMBER: {ms:.0} ms")).size(28.0).strong());
+                    if has_sheet && ui.button(egui::RichText::new("TEST 2: open a second window").size(24.0)).clicked() {
+                        let views = self.run("tab.view.list", serde_json::json!({})).unwrap_or_default();
+                        let model = views["views"].as_array().and_then(|all| all.iter().find(|v| v["kind"] == "model")).map(|v| v["id"].clone());
+                        if let Err(e) = self.run("tab.view.move_to_window", serde_json::json!({"view": model, "window": "new"})) {
+                            self.set_status(e, true);
+                        }
+                    }
+                }
+                None => {
+                    if ui.button(egui::RichText::new("TEST: open the sheet").size(24.0)).clicked()
+                        && let Err(e) = self.run("drawing.open", serde_json::json!({"drawing": "Sheet drawing"}))
+                    {
+                        self.set_status(e, true);
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
+            });
+        });
+    }
+}
