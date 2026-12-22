@@ -17,5 +17,14 @@ for port, v in ((47951, "main"), (47952, "fix"), (47953, "main"), (47954, "fix")
     while time.time() - t < 4: grabs.append(ImageGrab.grab())
     ch = [max(d) if (d := [hi for lo, hi in ImageChops.difference(p.convert("RGB"), q.convert("RGB")).getextrema()]) else 0 for p, q in zip(grabs, grabs[1:])]
     print(f"  {v}: {len(grabs)} pictures in 4 s, {sum(1 for x in ch if x > 12)} changed from the one before", flush=True)
-    for i in range(6): grabs[len(grabs) * i // 6].save(shots / f"{v}-{i}.png")
+    for i in range(6): grabs[len(grabs) * i // 6].save(shots / f"{port}-{v}-{i}.png")
+    def state():
+        a.n += 1; a.f.write(json.dumps(dict(id=a.n, method="ui.inspect", params={}, token=a.token)) + "\n"); a.f.flush(); r = json.loads(a.f.readline())["result"]
+        return dict(tool=r["tool"], dialog=(r["dialog"] or {}).get("command", (r["dialog"] or {}).get("title")) if isinstance(r["dialog"], dict) else r["dialog"])
+    view = next((x for x in ws if x["h"] != main["h"]), None)
+    if view:
+        l, t0, r, b = view["rect"]; u.SetForegroundWindow(w.HWND(view["h"])); time.sleep(1)
+        for vk, name in ((0x45, "E"),): u.keybd_event(vk, 0, 0, 0); u.keybd_event(vk, 0, 2, 0); time.sleep(3); print(f"  {v}: key {name} in the second window ->", json.dumps(state())[:300], flush=True); ImageGrab.grab().save(shots / f"{port}-{v}-key-{name}.png")
+        for _ in range(2): u.keybd_event(0x1B, 0, 0, 0); u.keybd_event(0x1B, 0, 2, 0); time.sleep(1)
+        click(l + 808, t0 + 95); time.sleep(3); print(f"  {v}: click on Plane, where the list shows ->", json.dumps(state())[:300], flush=True); ImageGrab.grab().save(shots / f"{port}-{v}-click.png")
     a.call("app.quit", force=True); a.p.wait(60)
