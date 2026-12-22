@@ -13,11 +13,22 @@ for port, v in ((47951, "main"), (47952, "fix"), (47953, "main"), (47954, "fix")
     exe = next(pathlib.Path("exe-" + v).rglob("solidcraft.exe")).resolve(); print("=====", v, exe.name)
     a = App(exe, port, sc); time.sleep(15); main = a.windows()[0]
     a.run("drawing.open", drawing="Sheet drawing", reply="short"); time.sleep(6); a.run("tab.view.move_to_window", view=1, window="new"); time.sleep(6); ws = a.windows(); print("  windows", len(ws))
-    u.SetCursorPos(1015, 740); time.sleep(3); grabs = []; t = time.time()
-    while time.time() - t < 4: grabs.append(ImageGrab.grab())
-    ch = [max(d) if (d := [hi for lo, hi in ImageChops.difference(p.convert("RGB"), q.convert("RGB")).getextrema()]) else 0 for p, q in zip(grabs, grabs[1:])]
-    print(f"  {v}: {len(grabs)} pictures in 4 s, {sum(1 for x in ch if x > 12)} changed from the one before", flush=True)
-    for i in range(6): grabs[len(grabs) * i // 6].save(shots / f"{port}-{v}-{i}.png")
+    second = next((x for x in ws if x["h"] != main["h"]), None)
+    def count(label):
+        """Changed pictures per second in each window's own search corner, with nothing touched."""
+        u.SetCursorPos(1015, 740); time.sleep(3); now = {x["h"]: x["rect"] for x in a.windows()}; grabs = []; t = time.time()
+        while time.time() - t < 5: grabs.append(ImageGrab.grab(bbox=(640, 0, 1024, 720)).convert("RGB"))
+        for who, x in (("main window", main), ("second window", second)):
+            if not x or x["h"] not in now: print(f"  {v} {label}: no {who}"); continue
+            l, top, r, bot = now[x["h"]]; box = (max(0, r - 260 - 640), max(0, top + 85), min(384, r - 640), min(720, top + 330))
+            cut = [g.crop(box) for g in grabs]; ch = [max(hi for lo, hi in ImageChops.difference(p, q).getextrema()) for p, q in zip(cut, cut[1:])]
+            print(f"  {v} {label}, {who} {now[x['h']]}: {len(grabs) / 5:.0f} pictures/s, {sum(c > 12 for c in ch) / 5:.1f} changes/s, largest {max(ch)}", flush=True)
+        for i in range(8): grabs[min(len(grabs) - 1, len(grabs) // 2 + i)].save(shots / f"{port}-{v}-{label}-{i}.png")
+    count("as opened")
+    if second:
+        for x, y, hgt in ((main, 0, 340), (second, 345, 375)): u.SetWindowPos(w.HWND(x["h"]), 0, 0, y, 1000, hgt, 0x14)
+        time.sleep(3); ImageGrab.grab().save(shots / f"{port}-{v}-apart.png"); count("side by side")
+        ws = a.windows()
     def state():
         a.n += 1; a.f.write(json.dumps(dict(id=a.n, method="ui.inspect", params={}, token=a.token)) + "\n"); a.f.flush(); r = json.loads(a.f.readline())["result"]
         return dict(tool=r["tool"], dialog=(r["dialog"] or {}).get("command", (r["dialog"] or {}).get("title")) if isinstance(r["dialog"], dict) else r["dialog"])
