@@ -106,6 +106,51 @@ fn a_section_pick_lands_on_the_cap_not_the_removed_face() {
     assert_eq!(r["hits"].as_array().map(Vec::len), Some(1));
 }
 
+/// Looking down through two stacked boxes, the upper one hides the lower one's cap.
+/// Cutting the upper box too gives its own plane as the nearest cap.
+#[test]
+fn section_pick_follows_the_front_bodys_own_planes() {
+    let mut h = top_view();
+    h.app.run("solid.box", json!({"body_name":"Cover","length":10,"width":10,"height":10,"corner":[0,0,12]})).unwrap();
+    h.app.run("inspect.section", json!({"plane":"XY","at":5,"scope":{"exclude":["Cover"]}})).unwrap();
+    let centre = json!({"pixels":[[480,300]]});
+    let hit = &pick(&mut h, centre.clone())["hits"][0];
+    assert_eq!(hit["body"], "Cover", "{hit}");
+    assert!(hit["face"].is_u64(), "{hit}");
+    assert_eq!(hit["point"][2].as_f64(), Some(22.0), "{hit}");
+    h.app.run("inspect.section", json!({"plane":"XY","at":17,"add":true,"scope":{"include":["Cover"]}})).unwrap();
+    let hit = &pick(&mut h, centre)["hits"][0];
+    assert_eq!(hit["body"], "Cover", "{hit}");
+    assert_eq!(hit["section_plane"], 2, "{hit}");
+    assert_eq!(hit["point"][2].as_f64(), Some(17.0), "{hit}");
+}
+
+/// All hits include the cut faces behind other bodies, at the entry of each body's own cut.
+#[test]
+fn all_picks_include_each_scoped_cap_behind_an_uncut_cover() {
+    let mut h = top_view();
+    let low = crate::open_meshing::session_world(&h.app.session).bodies[0].name.clone();
+    for (name, z) in [("Middle", 12), ("Cover", 24)] {
+        h.app.run("solid.box", json!({"body_name":name,"length":10,"width":10,"height":10,"corner":[0,0,z]})).unwrap();
+    }
+    h.app.run("inspect.section", json!({"plane":"XY","at":5,"scope":{"include":[low]}})).unwrap();
+    h.app.run("inspect.section", json!({"plane":"XY","at":17,"add":true,"scope":{"include":["Middle"]}})).unwrap();
+    let ray = json!([{"origin":[5,5,50],"dir":[0,0,-1]}]);
+    let result = pick(&mut h, json!({"rays":ray,"all":true}));
+    let rows = result["hits"][0].as_array().unwrap();
+    assert_eq!(rows[0]["body"], "Cover");
+    assert!(rows.windows(2).all(|pair| pair[0]["depth"].as_f64().unwrap() <= pair[1]["depth"].as_f64().unwrap()));
+    let caps: Vec<_> = rows.iter().filter(|row| row["section_cap"] == true).collect();
+    assert_eq!(caps.len(), 2, "{rows:?}");
+    assert_eq!(caps[0]["body"], "Middle");
+    assert_eq!(caps[0]["section_plane"], 2);
+    assert_eq!(caps[0]["depth"].as_f64(), Some(33.0));
+    assert_eq!(caps[1]["body"], low);
+    assert_eq!(caps[1]["section_plane"], 1);
+    assert_eq!(caps[1]["depth"].as_f64(), Some(45.0));
+    assert_eq!(pick(&mut h, json!({"rays":ray}))["hits"][0]["body"], "Cover");
+}
+
 /// A sheet has no inside, so one crossed in the removed half is not a cut: the pick looks
 /// through the section to the sheet behind it instead of stopping on a cap (#17177).
 #[test]
