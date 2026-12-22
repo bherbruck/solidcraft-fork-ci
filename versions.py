@@ -9,7 +9,7 @@ u.EnumWindows(each, 0)
 
 from PIL import ImageChops
 sc = str(pathlib.Path("sheet-test.sc").resolve())
-for port, v in ((47951, "main"), (47952, "fix"), (47953, "main"), (47954, "fix")):
+for port, v in ((47951, "0.69.2"), (47952, "0.69.0")):
     exe = next(pathlib.Path("exe-" + v).rglob("solidcraft.exe")).resolve(); print("=====", v, exe.name)
     a = App(exe, port, sc); time.sleep(15); main = a.windows()[0]
     a.run("drawing.open", drawing="Sheet drawing", reply="short"); time.sleep(6); a.run("tab.view.move_to_window", view=1, window="new"); time.sleep(6); ws = a.windows(); print("  windows", len(ws))
