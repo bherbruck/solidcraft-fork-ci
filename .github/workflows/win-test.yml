@@ -1,0 +1,28 @@
+name: win-test
+on:
+  push:
+    branches: ["agent-check/win-test-36214"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: tools, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: 0c8cb0559a5cf4171ccf9143e2bdff8519fd4478, path: src, persist-credentials: false }
+      - run: |
+          rustup toolchain install
+          cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
+        working-directory: src
+      - run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item src/target/x86_64-pc-windows-msvc/profiling/solidcraft.exe, tools/sheet-test.sc, src/LICENSE*, src/THIRD-PARTY-LICENSES.txt out
+          Get-ChildItem out; Get-FileHash out/solidcraft.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: SolidCraft-Windows-test, path: out, retention-days: 7, if-no-files-found: error }
