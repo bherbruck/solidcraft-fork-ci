@@ -12,8 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: exe, path: app, run-id: 51223855901, github-token: "${{ github.token }}" }
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.70.0 -R tangency-labs/solidcraft -p solidcraft-0.70.0-windows-x86-portable.zip
+          if (-not $?) { gh release download v0.69.2 -R tangency-labs/solidcraft -p solidcraft-0.69.2-windows-x86-portable.zip }
+          Expand-Archive (Get-Item *portable.zip) rel
+          New-Item -ItemType Directory app | Out-Null
+          Copy-Item (Get-ChildItem rel -Recurse -Filter solidcraft.exe | Select-Object -First 1) app/base.exe
+          Get-Item *portable.zip | Select-Object Name | Out-String
       - shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
