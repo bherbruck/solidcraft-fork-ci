@@ -1,0 +1,82 @@
+name: win-t-safe
+on:
+  push:
+    branches: ["agent-check/win-t-safe"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  x64:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-safe64, path: app, run-id: 51389175405, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          Copy-Item tools/safe-startup.ps1 tools/windows-startup-smoke.ps1; tools/windows-startup-smoke.ps1 -Exe app/solidcraft.exe
+      - if: always()
+        shell: pwsh
+        run: |
+          tools/windows-resize-smoke.ps1 -Exe app/solidcraft.exe
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          New-Item -ItemType Directory rel | Out-Null; $k = (Get-ChildItem 'C:/Program Files (x86)/Windows Kits/10/bin' -Recurse -Filter dxcompiler.dll | Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName | Select-Object -Last 1).Directory; Copy-Item $k/dxcompiler.dll, $k/dxil.dll rel -ErrorAction SilentlyContinue; Get-ChildItem rel
+          
+          New-Item -ItemType Directory foreign | Out-Null; Copy-Item rel/*.dll foreign; Get-ChildItem foreign; $env:PATH = "$pwd\foreign;$env:PATH"
+          New-Item -ItemType Directory s1 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s1"; python look.py app/solidcraft.exe path-normal
+          New-Item -ItemType Directory s2 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s2"; $env:NO_AO = '1'; python look.py app/solidcraft.exe path-safe --safe-mode; Remove-Item Env:NO_AO
+          New-Item -ItemType Directory s3 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s3"; $env:SOLIDCRAFT_RENDERER = 'cpu'; python look.py app/solidcraft.exe path-cpu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-x64", path: shots, retention-days: 5, if-no-files-found: ignore }
+  pop:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-safe64, path: pr, run-id: 51389175405, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          python pop.py
+      - if: always()
+        shell: pwsh
+        run: |
+          python close.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-pop", path: shots, retention-days: 5, if-no-files-found: ignore }
+  x86:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-safe86, path: app, run-id: 51389175405, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          New-Item -ItemType Directory rel | Out-Null; $k = (Get-ChildItem 'C:/Program Files (x86)/Windows Kits/10/bin' -Recurse -Filter dxcompiler.dll | Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName | Select-Object -Last 1).Directory; Copy-Item $k/dxcompiler.dll, $k/dxil.dll rel -ErrorAction SilentlyContinue; Get-ChildItem rel
+          
+          New-Item -ItemType Directory s1 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s1"; python starts.py app/solidcraft.exe pr-normal 2 --sample; python starts.py app/solidcraft.exe pr-safe 2 --sample --safe-mode
+          $env:GH_TOKEN = '${{ github.token }}'; gh release download v0.70.0 -R tangency-labs/solidcraft -p solidcraft-0.70.0-windows-x86-portable.zip; Expand-Archive (Get-Item *x86-portable.zip) r70; $m = (Get-ChildItem r70 -Recurse -Filter solidcraft.exe)[0].FullName
+          New-Item -ItemType Directory s2 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s2"; python starts.py $m r70-normal 1 --sample; python starts.py $m r70-safe 2 --sample --safe-mode
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') { throw 'hash' }
+          7z x mesa.7z -omesa -y | Out-Null
+          Copy-Item -Recurse app glapp; Copy-Item mesa/x86/opengl32.dll, mesa/x86/libgallium_wgl.dll glapp; Copy-Item mesa/x86/dxil.dll glapp -ErrorAction SilentlyContinue
+          $env:GALLIUM_DRIVER = 'llvmpipe'; $env:WGPU_BACKEND = 'gl'; New-Item -ItemType Directory s3 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s3"; $env:NO_AO = '1'; python look.py glapp/solidcraft.exe x86-gl-safe --safe-mode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-x86", path: shots, retention-days: 5, if-no-files-found: ignore }
