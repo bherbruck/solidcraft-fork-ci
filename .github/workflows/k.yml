@@ -1,0 +1,58 @@
+name: win-x86
+on:
+  push:
+    branches: ["agent-check/win-x86"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 340
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: tangency-labs/solidcraft, ref: 34614c8a65f888882cb6cfddaf39d1fd94916843, path: src, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: gfx-rs/wgpu, ref: b658cd09d1bbf66c65bd7cdcbd74647982ed9930, path: wgpu, persist-credentials: false }
+      - name: Build as it is, then with the one line changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add i686-pc-windows-msvc --toolchain 1.99.1; cd src; rustup toolchain install; rustup target add i686-pc-windows-msvc
+          sed -i 's#^wgpu = { git = "https://github.com/gfx-rs/wgpu".*#wgpu = { path = "../wgpu/wgpu" }#; s#^naga = { git = "https://github.com/gfx-rs/wgpu".*#naga = { path = "../wgpu/naga" }#' Cargo.toml
+          cp Cargo.lock ../before.lock
+          mkdir ../out
+          cargo build -p solidcraft --release --target i686-pc-windows-msvc
+          diff ../before.lock Cargo.lock || true
+          cp target/i686-pc-windows-msvc/release/solidcraft.exe ../out/base.exe
+          sed -i '/fn add_object/,/^    }/s/self.align_to(8);/self.align_to(align_of::<*const c_void>());/' ../wgpu/wgpu-hal/src/dx12/pipeline_desc.rs
+          git -C ../wgpu diff | cat
+          cargo build -p solidcraft --release --target i686-pc-windows-msvc
+          cp target/i686-pc-windows-msvc/release/solidcraft.exe ../out/fixed.exe
+          sha256sum ../out/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: exe, path: out, retention-days: 7, if-no-files-found: error }
+  start:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe, path: target/ci }
+      - run: |
+          pip install --only-binary :all: pillow==12.0.0
+          python start.py target/ci/base.exe base
+          python start.py target/ci/base.exe base-safe --safe-mode
+          python start.py target/ci/fixed.exe fixed
+          python start.py target/ci/fixed.exe fixed-safe --safe-mode
+      - if: always()
+        shell: pwsh
+        run: tools/windows-startup-smoke.ps1 -Exe target/ci/fixed.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: shots, path: shots, retention-days: 5 }
