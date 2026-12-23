@@ -1,0 +1,31 @@
+name: win-t-rescue
+on:
+  push:
+    branches: ["agent-check/win-t-rescue"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  x64:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-safe64, path: app, run-id: 51389175405, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          function Fresh($d) { New-Item -ItemType Directory $d | Out-Null; Set-Content $d/graphics.json '{"backend":"metal"}'; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\$d" }
+          Fresh a; python starts.py app/solidcraft.exe bad-api-normal 2 --sample; Get-Content a/graphics.json
+          Fresh b; $env:SOLIDCRAFT_GPU_PROBE = 'off'; python starts.py app/solidcraft.exe bad-api-no-test 2 --sample; Get-Content b/graphics.json
+          Fresh c; python starts.py app/solidcraft.exe bad-api-safe 2 --sample --safe-mode; Get-Content c/graphics.json; python starts.py app/solidcraft.exe bad-api-after-safe 1 --sample
+          Remove-Item Env:SOLIDCRAFT_GPU_PROBE
+          New-Item -ItemType Directory d | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\d"; $env:WGPU_BACKEND = 'vulkan'
+          python starts.py app/solidcraft.exe no-driver-normal 2 --sample; python starts.py app/solidcraft.exe no-driver-safe 2 --sample --safe-mode
+          $env:SOLIDCRAFT_RENDERER = 'cpu'; python starts.py app/solidcraft.exe no-driver-software 1 --sample; exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-x64", path: shots, retention-days: 5, if-no-files-found: ignore }
