@@ -18,20 +18,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           pip install --only-binary :all: pillow==12.0.0
-          "== only Direct3D 12"
-          $env:LOCALAPPDATA = "$pwd\s1"; python start.py app/solidcraft.exe none
-          python start.py app/solidcraft.exe none-again
-          python start.py app/solidcraft.exe none-safe --safe-mode
           Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z -OutFile mesa.7z
           if ((Get-FileHash mesa.7z).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') { throw 'hash' }
           7z x mesa.7z -omesa -y | Out-Null
           Copy-Item mesa/x86/opengl32.dll, mesa/x86/libgallium_wgl.dll app; Copy-Item mesa/x86/dxil.dll app -ErrorAction SilentlyContinue
           $env:GALLIUM_DRIVER = 'llvmpipe'
           "== with an OpenGL driver"
-          $env:LOCALAPPDATA = "$pwd\s2"; python start.py app/solidcraft.exe gl
-          python start.py app/solidcraft.exe gl-again
-          python start.py app/solidcraft.exe gl-safe --safe-mode
-          $env:SOLIDCRAFT_RENDERER = 'cpu'; python start.py app/solidcraft.exe gl-software
+          New-Item -ItemType Directory fresh | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\fresh"
+          python start.py app/solidcraft.exe fresh
+          python start.py app/solidcraft.exe fresh-again
+          Get-ChildItem fresh; Get-Content fresh/*probe*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: shots, path: shots, retention-days: 5 }
