@@ -1,0 +1,16 @@
+name: win-34466
+on:
+  push:
+    branches: ["agent-check/win-34466"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc, SOLIDCRAFT_GPU: software, SOLIDCRAFT_REQUIRE_GPU: "1", CARGO_INCREMENTAL: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "79da4ccee45d11e7d033d26eac6ee17172a095ac", persist-credentials: false }
+      - run: rustup toolchain install
+      - run: cargo test -p solidcraft-window-gpu --profile ci --locked
