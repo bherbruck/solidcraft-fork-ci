@@ -1,0 +1,31 @@
+name: win-bld7
+on:
+  push:
+    branches: ["agent-check/win-bld7"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy: { fail-fast: false, matrix: { include: [ { n: look, ref: 5dd439a5826e258f868243778d5cfc4e07111514, t: x86_64-pc-windows-msvc, r: tangency-labs/solidcraft }, { n: look86, ref: eca2dc409c3e025445fd4beafc6bcf92cd3a40de, t: i686-pc-windows-msvc, r: bherbruck/solidcraft-fork-ci }, { n: safe64, ref: 0f1eb3f0b0f5cba27ab986ad400b578fececbaff, t: x86_64-pc-windows-msvc, r: tangency-labs/solidcraft }, { n: safe86, ref: 0f1eb3f0b0f5cba27ab986ad400b578fececbaff, t: i686-pc-windows-msvc, r: tangency-labs/solidcraft }, { n: gpu, ref: 15f58d5058852dfc9f27fa72c2af68a48ab7d1f7, t: x86_64-pc-windows-msvc, r: bherbruck/solidcraft-fork-ci } ] } }
+    name: ${{ matrix.n }}
+    runs-on: windows-2025
+    timeout-minutes: 340
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ matrix.r }}", ref: "${{ matrix.ref }}", path: src, persist-credentials: false }
+      - if: matrix.n == 'still'
+        working-directory: src
+        run: |
+          rustup toolchain install
+          cargo test --manifest-path vendor/winit/Cargo.toml --lib same_place
+      - working-directory: src
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.t }}
+          cargo build --locked -p solidcraft --profile profiling --target ${{ matrix.t }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "exe-${{ matrix.n }}", path: "src/target/${{ matrix.t }}/profiling/solidcraft.exe", retention-days: 7, if-no-files-found: error }
