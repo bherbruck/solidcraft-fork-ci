@@ -1,0 +1,104 @@
+name: win-t-click
+on:
+  push:
+    branches: ["agent-check/win-t-click"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  c1:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-click, path: pr, run-id: 51334456136, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          foreach ($k in 'off','on') { if ($k -eq 'on') { $env:DIAG_CLICK_FIX = '1' } else { Remove-Item Env:DIAG_CLICK_FIX -ErrorAction SilentlyContinue }; echo "MODE $k"; python quick.py pr/solidcraft.exe; Get-ChildItem shots/log-*.txt | Select-String DIAGCLICK | ForEach-Object { $_.Line }; Remove-Item shots/log-*.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-c1", path: shots, retention-days: 5, if-no-files-found: ignore }
+  c2:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-click, path: pr, run-id: 51334456136, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          foreach ($k in 'off','on') { if ($k -eq 'on') { $env:DIAG_CLICK_FIX = '1' } else { Remove-Item Env:DIAG_CLICK_FIX -ErrorAction SilentlyContinue }; echo "MODE $k"; python quick.py pr/solidcraft.exe; Get-ChildItem shots/log-*.txt | Select-String DIAGCLICK | ForEach-Object { $_.Line }; Remove-Item shots/log-*.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-c2", path: shots, retention-days: 5, if-no-files-found: ignore }
+  c3:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-click, path: pr, run-id: 51334456136, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          foreach ($k in 'off','on') { if ($k -eq 'on') { $env:DIAG_CLICK_FIX = '1' } else { Remove-Item Env:DIAG_CLICK_FIX -ErrorAction SilentlyContinue }; echo "MODE $k"; python quick.py pr/solidcraft.exe; Get-ChildItem shots/log-*.txt | Select-String DIAGCLICK | ForEach-Object { $_.Line }; Remove-Item shots/log-*.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-c3", path: shots, retention-days: 5, if-no-files-found: ignore }
+  c4:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-click, path: pr, run-id: 51334456136, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          foreach ($k in 'off','on') { if ($k -eq 'on') { $env:DIAG_CLICK_FIX = '1' } else { Remove-Item Env:DIAG_CLICK_FIX -ErrorAction SilentlyContinue }; echo "MODE $k"; python quick.py pr/solidcraft.exe; Get-ChildItem shots/log-*.txt | Select-String DIAGCLICK | ForEach-Object { $_.Line }; Remove-Item shots/log-*.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-c4", path: shots, retention-days: 5, if-no-files-found: ignore }
+  c5:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-click, path: pr, run-id: 51334456136, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          foreach ($k in 'off','on') { if ($k -eq 'on') { $env:DIAG_CLICK_FIX = '1' } else { Remove-Item Env:DIAG_CLICK_FIX -ErrorAction SilentlyContinue }; echo "MODE $k"; python quick.py pr/solidcraft.exe; Get-ChildItem shots/log-*.txt | Select-String DIAGCLICK | ForEach-Object { $_.Line }; Remove-Item shots/log-*.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-c5", path: shots, retention-days: 5, if-no-files-found: ignore }
+  c6:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-click, path: pr, run-id: 51334456136, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          foreach ($k in 'off','on') { if ($k -eq 'on') { $env:DIAG_CLICK_FIX = '1' } else { Remove-Item Env:DIAG_CLICK_FIX -ErrorAction SilentlyContinue }; echo "MODE $k"; python quick.py pr/solidcraft.exe; Get-ChildItem shots/log-*.txt | Select-String DIAGCLICK | ForEach-Object { $_.Line }; Remove-Item shots/log-*.txt }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-c6", path: shots, retention-days: 5, if-no-files-found: ignore }
