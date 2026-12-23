@@ -1,0 +1,29 @@
+name: win-r86
+on:
+  push:
+    branches: ["agent-check/win-r86"]
+permissions:
+  contents: read
+jobs:
+  released:
+    strategy: { fail-fast: false, matrix: { v: ["0.69.0", "0.69.2", "0.70.0"] } }
+    name: ${{ matrix.v }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          gh release download v${{ matrix.v }} -R tangency-labs/solidcraft -p solidcraft-${{ matrix.v }}-windows-x86-portable.zip
+          Expand-Archive (Get-Item *portable.zip) rel
+          $exe = (Get-ChildItem rel -Recurse -Filter solidcraft.exe | Select-Object -First 1).FullName
+          New-Item -ItemType Directory s1, s2 | Out-Null
+          $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s1"; python starts.py $exe default 3 --sample
+          $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s2"; python starts.py $exe safe 2 --sample --safe-mode
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-${{ matrix.v }}", path: shots, retention-days: 5 }
