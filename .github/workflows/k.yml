@@ -1,0 +1,29 @@
+name: win-x64s
+on:
+  push:
+    branches: ["agent-check/win-x64s"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-x64, path: app, run-id: 51254845161, github-token: "${{ github.token }}" }
+      - shell: pwsh
+        run: tools/windows-startup-smoke.ps1 -Exe app/solidcraft.exe
+  clicks:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-x64, path: app, run-id: 51254845161, github-token: "${{ github.token }}" }
+      - run: |
+          pip install --only-binary :all: pillow==12.0.0
+          python quick.py
