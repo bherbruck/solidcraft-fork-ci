@@ -1,0 +1,41 @@
+name: win-34403
+on:
+  push:
+    branches: ["agent-check/win-34403"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 340
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: tools, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: tangency-labs/solidcraft, ref: f6453b9f1a0e1a531d93527f402aa3ad0a90d60c, path: src, persist-credentials: false }
+      - working-directory: src
+        run: |
+          rustup toolchain install
+          cargo build --locked -p solidcraft --profile profiling --target x86_64-pc-windows-msvc
+      - shell: bash
+        run: |
+          mkdir -p tools/app; cp src/target/x86_64-pc-windows-msvc/profiling/solidcraft.exe tools/app/
+          D=$(cygpath "$(ls -d /c/Program\ Files*/Microsoft\ Visual\ Studio/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | head -1)"); MSYS2_ARG_CONV_EXCL='*' "$D" /nologo /imports "$(cygpath -w tools/app/solidcraft.exe)" > tools/app/imports.txt; wc -l tools/app/imports.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: exe, path: tools/app, retention-days: 7, if-no-files-found: error }
+      - working-directory: tools
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          python mem.py
+      - if: always()
+        shell: pwsh
+        run: src/tools/windows-startup-smoke.ps1 -Exe tools/app/solidcraft.exe
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: shots, path: tools/shots, retention-days: 5 }
+      - if: always()
+        working-directory: src
+        run: cargo test --locked -p solidcraft --lib --profile ci -- host_memory watchdog
