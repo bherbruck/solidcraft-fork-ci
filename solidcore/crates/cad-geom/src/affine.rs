@@ -510,6 +510,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zz_probe_noise() {
+        use crate::rigid_match::{Reference::*, fit};
+        let z = [0., 0., 1.];
+        for e in [1e-12, 5e-10, 2e-9, 1e-8, 1e-7, 1e-6] {
+            // An axis and a seat face a hair off square, on the moving part only.
+            let one = fit(&[(Line([0.; 3], z), Line([30., 0., 0.], z)), (Plane([0.; 3], [e, 0., 1.]), Plane([0., 0., 6.], z))], 1e-7);
+            // The same on both parts, the two leaning different ways.
+            let both = fit(&[(Line([0.; 3], z), Line([30., 0., 0.], z)), (Plane([0.; 3], [e, 0., 1.]), Plane([0., 0., 6.], [0., e, 1.]))], 1e-7);
+            let show = |p: Option<crate::rigid_match::Placement>| p.map(|p| (p.turns, p.slides, apply_point(&p.matrix, [10., 0., 0.])));
+            println!("PROBE lean {e:e} one part {:?} both parts {:?}", show(one), show(both));
+        }
+    }
+
+    #[test]
     fn rigid_matches_retain_axis_roll_and_height_and_refuse_incompatible_pairs() {
         use crate::rigid_match::{Reference::*, fit};
         let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
