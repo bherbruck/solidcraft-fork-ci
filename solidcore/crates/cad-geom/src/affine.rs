@@ -571,6 +571,98 @@ mod tests {
     }
 
     #[test]
+    fn rigid_matches_retain_axis_roll_and_height_and_refuse_incompatible_pairs() {
+        use crate::rigid_match::{Reference::*, fit};
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let origin = [0.; 3];
+        let axis = (Line(origin, z), Line([30., 0., 6.], z));
+        let flat = (Plane(x, x), Plane([30., 1., 0.], y));
+        let seat = (Plane(origin, z), Plane([0., 0., 6.], z));
+        let p = fit(&[axis], 1e-7).unwrap();
+        assert_eq!((p.slides, p.turns), (1, 1));
+        assert_eq!(apply_point(&p.matrix, origin), [30., 0., 0.]);
+        let p = fit(&[axis, flat, seat], 1e-7).unwrap();
+        assert_eq!((p.slides, p.turns), (0, 0));
+        assert_eq!(apply_point(&p.matrix, x), [30., 1., 6.]);
+        let wrong = (Point(origin), Point([40., 0., 6.]));
+        assert!(fit(&[axis, flat, seat, wrong], 1e-7).is_none());
+        assert!(fit(&[seat, axis, flat, seat], 1e-7).is_some());
+        assert!(fit(&[axis, (seat.0, seat.1.reversed())], 1e-7).is_none());
+        assert!(fit(&[(Point(origin), Line(x, z))], 1e-7).is_none());
+        assert!(fit(&[(Point(origin), Point([f64::NAN; 3]))], 1e-7).is_none());
+        assert!(fit(&[(Line(x, origin), Line(y, z))], 1e-7).is_none());
+    }
+
+    #[test]
+    fn rigid_matches_use_the_long_baseline_in_every_pick_order() {
+        use crate::rigid_match::{Reference::Point, fit};
+        let turn = rotation([0.; 3], [0., 0., 1.], 0.2).unwrap();
+        let m = then(&turn, &translation_of([30.; 3])).unwrap();
+        let points = [[0.; 3], [5e-7, 0., 0.], [0., 200., 0.]];
+        let [a, b, c] = points.map(|p| (Point(p), Point(apply_point(&m, p))));
+        for order in [
+            [a, b, c],
+            [a, c, b],
+            [b, a, c],
+            [b, c, a],
+            [c, a, b],
+            [c, b, a],
+        ] {
+            let pose = fit(&order, 1e-7).expect("all orders of the same three points fit");
+            assert_eq!(pose.turns, 0);
+            for p in points {
+                assert!(
+                    vector::length(vector::sub(
+                        apply_point(&pose.matrix, p),
+                        apply_point(&m, p)
+                    )) <= 1e-7
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rigid_matches_distinguish_tilted_planes_from_parallel_planes() {
+        use crate::rigid_match::{Reference::Plane, fit};
+        let (o, z, n) = ([0.; 3], [0., 0., 1.], [1e-10, 0., 1.]);
+        let base = (Plane(o, z), Plane(o, z));
+        let shift = |v| (Plane(o, v), Plane([0., 0., 1e-6], v));
+        let pose = fit(&[base, shift(n)], 1e-7).expect("sliding along X satisfies both planes");
+        assert_eq!(pose.slides, 1);
+        assert!((apply_point(&pose.matrix, o)[0] - 10000.).abs() < 1e-7);
+        assert!(fit(&[base, shift(z)], 1e-7).is_none());
+    }
+
+    #[test]
+    fn rigid_matches_infer_roll_from_distinct_points_and_parallel_lines() {
+        use crate::rigid_match::{Reference::*, fit};
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let origin = [0.; 3];
+        for pairs in [
+            vec![
+                (Point(origin), Point(origin)),
+                (Point(x), Point(y)),
+                (Point(z), Point(z)),
+            ],
+            vec![(Point(x), Point(y)), (Line(origin, z), Line(origin, z))],
+            vec![(Line(origin, z), Line(origin, z)), (Line(x, z), Line(y, z))],
+        ] {
+            let p = fit(&pairs, 1e-7).unwrap();
+            assert_eq!(p.turns, 0);
+            assert_eq!(apply_point(&p.matrix, x), y);
+            assert_eq!(apply_point(&p.matrix, z), z);
+        }
+        let p = fit(
+            &[(Point(origin), Point(x)), (Point(x), Point(origin))],
+            1e-7,
+        )
+        .unwrap();
+        assert_eq!((p.slides, p.turns), (0, 1));
+        assert!(vector::length(apply_point(&p.matrix, x)) < 1e-12);
+        assert!(fit(&[(Point(origin), Point(x)), (Point(x), Point(x))], 1e-7).is_none());
+    }
+
+    #[test]
     fn recentring_encloses_a_displacement_smaller_than_one_ulp() {
         let far = 9e11;
         let small = 2.5e-5;
