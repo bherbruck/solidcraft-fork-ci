@@ -176,7 +176,7 @@ pub fn host_on_adapter(adapter: &wgpu::Adapter) -> Result<ImageHost> {
 const VULKAN_ONLY: &str = "the GPU path tracer requires a Vulkan driver (Metal on macOS); select a CPU image method when none is available";
 
 fn dx12_dxc_path_allowed(backend: wgpu::Backend, device_type: wgpu::DeviceType, windows: bool, has_dxc: bool) -> bool {
-    windows && backend == wgpu::Backend::Dx12 && device_type != wgpu::DeviceType::Cpu && has_dxc
+    windows && backend == wgpu::Backend::Dx12 && (device_type != wgpu::DeviceType::Cpu || std::env::var_os("SC_TEST_WARP").is_some()) && has_dxc
 }
 
 /// Backends a viewport's path device may open, before any driver is loaded.
