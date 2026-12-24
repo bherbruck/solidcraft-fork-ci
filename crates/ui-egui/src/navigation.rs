@@ -3215,6 +3215,217 @@ fn orbit_camera_styled(app: &mut SolveApp, dx: f64, dy: f64, free_style: bool) {
 mod tests {
     use cad_geom::det::DetMath;
     #[test]
+    fn catia_a_side_tap_can_share_the_first_frame_with_the_middle_press() {
+        use egui::{
+            Event, Modifiers,
+            PointerButton::{Middle, Primary, Secondary},
+            vec2,
+        };
+        for side in [Primary, Secondary] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            crate::prefs::choose_nav_preset(&mut h.app.preferences, crate::prefs::nav_preset("catia"));
+            h.app.preferences.zoom_stop_at_model = true;
+            h.app.run("solid.box", serde_json::json!({"length": 40, "width": 30, "height": 20})).unwrap();
+            h.settle();
+            let [x, y] = h.at(&serde_json::json!({"world": [20, 15, 20]})).unwrap();
+            let at = egui::pos2(x as f32, y as f32);
+            let rect = h.app.viewport.rect.unwrap();
+            let proj = super::projection(&h.app, rect);
+            let point = crate::viewport::surface_under(&mut h.app, &proj, at).unwrap();
+            let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+            h.frame_with(vec![Event::PointerMoved(at)]);
+            let before = h.app.cam;
+            h.frame_with(vec![button(at, Middle, true), button(at, side, true), button(at, side, false)]);
+            assert!(h.app.session.selection.is_empty(), "{side:?}: the tap over the box picks nothing");
+            let up = at - vec2(0.0, 40.0);
+            h.frame_with(vec![Event::PointerMoved(up)]);
+            let zoomed = h.app.cam;
+            assert!(zoomed.distance < before.distance, "{side:?}: the tap zooms without a prior pan");
+            assert_eq!(zoomed.back(), before.back());
+            let screen = super::projection(&h.app, rect).to_screen(point).unwrap();
+            assert!(screen.distance(at) < 0.1, "zoom holds the middle press at {at:?}, got {screen:?}");
+            assert!(h.app.viewport.context_menu.is_none());
+            assert!(h.app.session.selection.is_empty());
+
+            // The release and a new middle press can also arrive together.
+            h.frame_with(vec![button(up, Middle, false), button(up, Middle, true)]);
+            assert_eq!(h.app.cam.target, zoomed.target, "the previous chord does not centre");
+            assert!(h.app.viewport.centred_pivot.is_none());
+            h.frame_with(vec![Event::PointerMoved(at)]);
+            assert_eq!(h.app.cam.distance, zoomed.distance);
+            assert_ne!(h.app.cam.target, zoomed.target, "the fresh drag pans");
+        }
+    }
+
+    #[test]
+    fn catia_a_tap_reported_only_in_pointer_moves_zooms_without_a_click() {
+        use crate::input_sources::{Phase, PointerEvent, PointerFrame, Source};
+        use egui::{Event, Modifiers, PointerButton, vec2};
+        for (buttons, lost) in [(5, false), (6, false), (6, true)] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            crate::prefs::choose_nav_preset(&mut h.app.preferences, crate::prefs::nav_preset("catia"));
+            h.frames(3);
+            let at = h.app.viewport.rect.unwrap().center();
+            h.frame_with(vec![Event::PointerMoved(at)]);
+            h.frame_with(vec![Event::PointerButton { pos: at, button: PointerButton::Middle, pressed: true, modifiers: Modifiers::NONE }]);
+            let before = h.app.cam;
+            let mut input = PointerFrame { lost, ..Default::default() };
+            for mask in [buttons, 4] {
+                let mut event = PointerEvent::new(Source::Mouse, 1, Phase::Move, at, 0.0);
+                event.buttons = mask;
+                input.push(event);
+            }
+            h.frame_with_input(vec![Event::PointerMoved(at)], input);
+            assert!(!h.ctx.input(|i| i.pointer.any_click()));
+            h.frame_with(vec![Event::PointerMoved(at - vec2(0.0, 40.0))]);
+            assert_eq!(h.app.cam.distance < before.distance, !lost, "buttons={buttons}, lost={lost}");
+        }
+    }
+
+    #[test]
+    fn catia_a_two_button_turn_in_one_frame_starts_at_the_middle_press() {
+        use egui::{Event, Modifiers, PointerButton, vec2};
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        crate::prefs::choose_nav_preset(&mut h.app.preferences, crate::prefs::nav_preset("catia"));
+        h.frames(3);
+        let at = h.app.viewport.rect.unwrap().center();
+        let end = at + vec2(30.0, 0.0);
+        h.frame_with(vec![Event::PointerMoved(at)]);
+        let before = h.app.cam;
+        h.frame_with(vec![
+            Event::PointerButton { pos: at, button: PointerButton::Middle, pressed: true, modifiers: Modifiers::NONE },
+            Event::PointerMoved(end),
+            Event::PointerButton { pos: end, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE },
+        ]);
+        assert_ne!(h.app.cam.back(), before.back(), "the second press must not discard the movement");
+    }
+
+    #[test]
+    fn catia_a_middle_click_can_start_in_the_chord_release_frame() {
+        use egui::{
+            Event, Modifiers,
+            PointerButton::{Middle, Secondary},
+        };
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        crate::prefs::choose_nav_preset(&mut h.app.preferences, crate::prefs::nav_preset("catia"));
+        h.frames(3);
+        let at = h.app.viewport.rect.unwrap().center();
+        let press = |button, pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+        h.frame_with(vec![Event::PointerMoved(at)]);
+        h.frame_with(vec![press(Middle, true), press(Secondary, true), press(Secondary, false)]);
+        h.frame_with(vec![press(Middle, false), press(Middle, true)]);
+        assert!(h.app.viewport.centred_pivot.is_none(), "a stationary chord does not centre");
+        h.frame_with(vec![press(Middle, false)]);
+        assert!(h.app.viewport.centred_pivot.is_some(), "the fresh middle click centres");
+    }
+
+    #[test]
+    fn freecad_middle_click_centres_and_a_side_tap_zooms_without_selecting() {
+        use crate::prefs::{choose_nav_preset, nav_preset};
+        use egui::{
+            Event::*,
+            Modifiers,
+            PointerButton::{Middle, Primary, Secondary},
+            vec2,
+        };
+        for side in [Primary, Secondary] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            choose_nav_preset(&mut h.app.preferences, nav_preset("freecad"));
+            h.app.run("solid.box", serde_json::json!({"length":40,"width":30,"height":20})).unwrap();
+            h.settle();
+            let at = h.app.viewport.rect.unwrap().center() + vec2(30.0, 0.0);
+            let button = |button, pressed| PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+            h.frame_with(vec![PointerMoved(at)]);
+            let before = h.app.cam;
+            h.frame_with(vec![button(Middle, true)]);
+            h.frame_with(vec![button(Middle, false)]);
+            assert_ne!(h.app.cam.target, before.target);
+            assert_eq!(h.app.viewport.centred_pivot, Some(h.app.cam.target));
+            h.frames(40);
+            h.frame_with(vec![button(Middle, true)]);
+            h.frame_with(vec![button(side, true)]);
+            h.frame_with(vec![button(side, false)]);
+            h.frame_with(vec![PointerMoved(at - vec2(0.0, 40.0))]);
+            assert!(h.app.cam.distance < before.distance, "{side:?} tap zooms in");
+            assert_eq!(h.app.cam.back(), before.back());
+            assert!(h.app.session.selection.is_empty());
+            assert!(h.app.viewport.context_menu.is_none());
+            h.frame_with(vec![PointerMoved(at + vec2(0.0, 40.0))]);
+            assert!(h.app.cam.distance > before.distance, "dragging down zooms out");
+        }
+    }
+
+    #[test]
+    fn freecad_releasing_middle_first_continues_the_right_orbit_releasing_right_first_pans() {
+        use egui::{
+            Event::*,
+            Modifiers,
+            PointerButton::{Middle, Secondary},
+            vec2,
+        };
+        for middle_first in [true, false] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            crate::prefs::choose_nav_preset(&mut h.app.preferences, crate::prefs::nav_preset("freecad"));
+            h.frames(3);
+            let at = h.app.viewport.rect.unwrap().center();
+            let button = |pos, button, pressed| PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+            h.frame_with(vec![PointerMoved(at)]);
+            h.frame_with(vec![button(at, Middle, true)]);
+            h.frame_with(vec![button(at, Secondary, true)]);
+            let start = h.app.cam;
+            let turn = at + vec2(30.0, 0.0);
+            h.frame_with(vec![PointerMoved(turn)]);
+            let turned = h.app.cam;
+            assert_ne!(turned.back(), start.back());
+            h.frame_with(vec![button(turn, if middle_first { Middle } else { Secondary }, false)]);
+            let end = turn + vec2(40.0, 20.0);
+            h.frame_with(vec![PointerMoved(end)]);
+            assert_eq!(h.app.cam.distance, turned.distance);
+            assert_eq!(h.app.cam.back() != turned.back(), middle_first);
+            if !middle_first {
+                assert_ne!(h.app.cam.target, turned.target);
+            }
+            h.frame_with(vec![button(end, if middle_first { Secondary } else { Middle }, false)]);
+            assert!(h.app.viewport.context_menu.is_none());
+            assert!(h.app.viewport.button_nav.is_none());
+        }
+    }
+
+    #[test]
+    fn freecad_modified_right_click_moves_only_until_the_keys_are_released() {
+        use crate::viewport::NavMode::{Orbit, Pan, Zoom};
+        use egui::{Event::*, Modifiers, PointerButton::Secondary, vec2};
+        for (mods, mode) in [(Modifiers::CTRL, Pan), (Modifiers::SHIFT, Orbit), (Modifiers::CTRL | Modifiers::SHIFT, Zoom)] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            crate::prefs::choose_nav_preset(&mut h.app.preferences, crate::prefs::nav_preset("freecad"));
+            h.frames(3);
+            let at = h.app.viewport.rect.unwrap().center();
+            let click = |pressed| PointerButton { pos: at, button: Secondary, pressed, modifiers: mods };
+            h.frame_with_modifiers(vec![PointerMoved(at)], mods);
+            h.frame_with_modifiers(vec![click(true)], mods);
+            h.frame_with_modifiers(vec![click(false)], mods);
+            assert!(h.app.viewport.context_menu.is_none());
+            let before = h.app.cam;
+            h.frame_with_modifiers(vec![PointerMoved(at + vec2(30.0, -20.0))], mods);
+            let moved = h.app.cam;
+            assert_eq!(moved.back() != before.back(), mode == Orbit);
+            assert_eq!(moved.distance < before.distance, mode == Zoom);
+            if mode == Pan {
+                assert_ne!(moved.target, before.target);
+            }
+            h.frame_with_modifiers(vec![PointerMoved(at)], Modifiers::NONE);
+            assert_eq!(h.app.cam, moved);
+        }
+    }
+
+    #[test]
     fn canvas_trace_modifier_wheel_normalises_notches_and_keeps_other_events() {
         use egui::vec2;
         let ctx = egui::Context::default();
