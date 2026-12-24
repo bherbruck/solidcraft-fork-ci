@@ -1,0 +1,31 @@
+name: win-t-ptforced
+on:
+  push:
+    branches: ["agent-check/win-t-ptforced"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  forced:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: exe-ptw, path: app, run-id: 51472836560, github-token: "${{ github.token }}" }
+      - if: always()
+        shell: pwsh
+        run: |
+          pip install --only-binary :all: pillow==12.0.0
+          New-Item -ItemType Directory rel | Out-Null; $k = (Get-ChildItem 'C:/Program Files (x86)/Windows Kits/10/bin' -Recurse -Filter dxcompiler.dll | Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName | Select-Object -Last 1).Directory; Copy-Item $k/dxcompiler.dll, $k/dxil.dll rel -ErrorAction SilentlyContinue; Get-ChildItem rel
+          
+          $env:SC_TEST_WARP = '1'; $env:SOLIDCRAFT_GPU = 'software'; $env:RUST_LOG = 'info'
+          New-Item -ItemType Directory s1 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s1"; python trace.py app/solidcraft.exe forced-nodxc refuse
+          New-Item -ItemType Directory foreign | Out-Null; Copy-Item rel/*.dll foreign; $old = $env:PATH; $env:PATH = "$pwd\foreign;$old"; New-Item -ItemType Directory s2 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s2"; python trace.py app/solidcraft.exe forced-foreign-dxc refuse; $env:PATH = $old
+          Copy-Item rel/dxcompiler.dll app; New-Item -ItemType Directory s3 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s3"; python trace.py app/solidcraft.exe forced-half-dxc refuse
+          Copy-Item rel/*.dll app; New-Item -ItemType Directory s4 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s4"; python trace.py app/solidcraft.exe forced-dxc works
+          Set-Content app/dxcompiler.dll 'not a dll'; New-Item -ItemType Directory s5 | Out-Null; $env:SOLIDCRAFT_SETTINGS_DIR = "$pwd\s5"; python starts.py app/solidcraft.exe broken-dxc 1 --sample; exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "shots-forced", path: shots, retention-days: 5, if-no-files-found: ignore }
