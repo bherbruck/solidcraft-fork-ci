@@ -4348,6 +4348,71 @@ fn a_planar_boolean_that_loses_a_face_is_refused() {
     }
 }
 
+/// #39437: an outline whose short steps stand between two arcs, or two or three in a row, comes
+/// out of the region round it. The one is the lens of two circles of radius 5 whose centres are 8
+/// apart, its tips cut off by steps of `d`; the other is a 3 x 2 rectangle with a corner of three
+/// steps of `d`, up to three times as long as the tolerance bodies are built to (1e-5 mm).
+#[test]
+fn short_steps_between_arcs_or_in_a_row_do_not_open_an_outline() {
+    let panel = rectangle(v(0.0, 0.0), v(100.0, 40.0));
+    let whole = 4000.0;
+    let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
+    let half = det::atan2(3.0, 4.0);
+    for d in [3e-9, 2e-7, 3e-6, 9e-6] {
+        let arc = |x: f64, start: f64| Seg2::Arc {
+            center: v(x, 20.0),
+            radius: 5.0,
+            start,
+            sweep: 2.0 * half,
+        };
+        let lens = vec![
+            arc(46.0, -half),
+            line(v(50.0, 23.0), v(50.0 + d, 23.0)),
+            arc(54.0 + d, PI - half),
+            line(v(50.0 + d, 17.0), v(50.0, 17.0)),
+        ];
+        let corner = [
+            v(53.0, 12.0),
+            v(53.0 - 0.6 * d, 12.0 + 0.8 * d),
+            v(53.0 - 1.6 * d, 12.0 + 0.8 * d),
+            v(53.0 - 2.4 * d, 12.0 + 1.4 * d),
+            v(50.0, 12.0 + 1.4 * d),
+            v(50.0, 10.0),
+            v(53.0, 10.0),
+        ];
+        let stepped = Loop2::polygon(&corner).segs;
+        for (what, segs, size) in [
+            ("lens", lens, 25.0 * (2.0 * half - 0.96)),
+            ("steps", stepped, 6.0),
+        ] {
+            let hole = Region2 {
+                outer: Loop2 { segs },
+                holes: vec![],
+            };
+            for (op, exact) in [
+                (BooleanOp::Subtract, whole - size),
+                (BooleanOp::Intersect, size),
+                (BooleanOp::Union, whole),
+            ] {
+                let made = planar_regions_boolean(
+                    std::slice::from_ref(&panel),
+                    std::slice::from_ref(&hole),
+                    op,
+                    1e-7,
+                )
+                .unwrap_or_else(|e| panic!("{what} {op:?} step {d}: {e:?}"))
+                .iter()
+                .map(area)
+                .sum::<f64>();
+                assert!(
+                    (made - exact).abs() < 10.0 * d + 1e-9,
+                    "{what} {op:?} step {d}: {made} vs {exact}"
+                );
+            }
+        }
+    }
+}
+
 /// #31849: an outline with a step shorter than the tolerance bodies are built to (1e-5 mm) comes
 /// out of the region round it, however long the step is and whatever stands on either side of it.
 /// The step had no edge in the outline's face, so the outline cut into the region came apart at

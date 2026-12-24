@@ -15,6 +15,7 @@ use crate::error::{Result, SolidError};
 use crate::eval::Frame;
 use crate::geom::vector3d::Vec3;
 use crate::kernel::Kernel;
+use crate::math::det;
 use crate::math::Point2;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::primitive::primitive_creation::Boolean2d;
@@ -372,52 +373,153 @@ impl AreaSpan {
     }
 }
 
-/// Closes a simple loop over each step no longer than `tol`, the tolerance of the body its face is
-/// built in. Such a body takes the two ends of the step for one point but holds no edge between
-/// them, so an outline cut into another face comes apart there: it runs back on itself, bounds
-/// nothing, and the face is kept or lost whole (SolidCraft #31849). The two neighbours are made to
-/// meet instead: a free-form neighbour is carried onto a line or a conic, which stays as it is, and
-/// two of a kind meet halfway, so the loop run the other way is closed at the same point. No end
-/// moves by more than the step. A step between two arcs stays, their ends being fixed by their
-/// centres, and so do two or more short segments in a row: each is short, the run may not be.
-pub fn close_short_steps<T>(lp: &mut LoopWithData<T>, tol: f64) {
-    let n = lp.boundary.segs.len();
-    if n < 4 || lp.data.len() != n {
+/// Closes a simple loop over each run of segments that stays within `tol`, the tolerance of the
+/// body its face is built in. Such a body takes the points of the run for one but holds no edge
+/// between them, so an outline cut into another face comes apart there: it runs back on itself,
+/// bounds nothing, and the face is kept or lost whole (SolidCraft #31849, #39437). The two
+/// neighbours are made to meet instead: a free-form neighbour is carried onto a line or a conic,
+/// two of a kind meet halfway, and two arcs meet where their circles cross, each keeping its
+/// centre and radius; so the loop run the other way is closed at the same point. No end moves by
+/// more than the run reaches, an arc's by no more than [`ARC_REACH`] tolerances: two arcs that
+/// meet nowhere so near keep the run. Of a longer run of short segments the points that lie within
+/// `tol` of the one kept before them go, and lines join the rest.
+pub fn close_short_steps<T: Clone>(lp: &mut LoopWithData<T>, tol: f64) {
+    type Tagged<T> = (Seg2, T);
+    let segs = &lp.boundary.segs;
+    if lp.data.len() != segs.len() {
         return;
     }
-    let short: Vec<bool> = lp.boundary.segs.iter().map(|s| short_seg(s, tol)).collect();
-    let is_short = |i: usize| short.get(i).copied().unwrap_or(true);
-    let mut closed = vec![false; n];
-    for (k, done) in closed.iter_mut().enumerate() {
-        let before = if k == 0 { n - 1 } else { k - 1 };
-        let after = if k + 1 == n { 0 } else { k + 1 };
-        if !is_short(k) || is_short(before) || is_short(after) {
+    let short: Vec<bool> = segs.iter().map(|s| short_seg(s, tol)).collect();
+    let Some(first) = short.iter().position(|s| !s) else {
+        return;
+    };
+    if !short.contains(&true) {
+        return;
+    }
+    // Each long segment with the run of short ones after it.
+    let all = segs.iter().copied().zip(lp.data.iter().cloned()).zip(short);
+    let mut long: Vec<(Tagged<T>, Vec<Tagged<T>>)> = Vec::new();
+    for (seg, is_short) in all.clone().skip(first).chain(all.take(first)) {
+        match long.last_mut() {
+            Some((_, run)) if is_short => run.push(seg),
+            _ => long.push((seg, Vec::new())),
+        }
+    }
+    // Two lines, or one segment, bound nothing once they meet.
+    let n = long.len();
+    let lines = |l: &[(Tagged<T>, Vec<Tagged<T>>)]| {
+        l.iter().all(|((s, _), _)| matches!(s, Seg2::Line { .. }))
+    };
+    if n < 2 || (n == 2 && lines(&long)) {
+        return;
+    }
+    for k in 0..n {
+        let after = (k + 1) % n;
+        let (Some(((prev, _), run)), Some(((next, _), _))) = (long.get(k), long.get(after)) else {
+            continue;
+        };
+        let (prev, next) = (*prev, *next);
+        if run.is_empty() {
             continue;
         }
-        let (Some(&prev), Some(&next)) =
-            (lp.boundary.segs.get(before), lp.boundary.segs.get(after))
-        else {
+        let kept = thinned(run, tol);
+        if !kept.is_empty() {
+            if let Some((_, run)) = long.get_mut(k) {
+                *run = kept;
+            }
+            continue;
+        }
+        let Some(at) = meeting(&prev, &next, tol) else {
             continue;
         };
-        let (from, to) = (prev.end(), next.start());
-        let at = match (looseness(&prev), looseness(&next)) {
-            (0, 0) => continue,
-            (p, q) if p > q => to,
-            (p, q) if p < q => from,
-            _ => Point2::new(0.5 * (from.x + to.x), 0.5 * (from.y + to.y)),
-        };
-        if let Some(s) = lp.boundary.segs.get_mut(before) {
+        if let Some(((s, _), run)) = long.get_mut(k) {
             *s = carried(&prev.reversed(), at).reversed();
+            run.clear();
         }
-        if let Some(s) = lp.boundary.segs.get_mut(after) {
+        if let Some(((s, _), _)) = long.get_mut(after) {
             *s = carried(&next, at);
         }
-        *done = true;
     }
-    let mut kept = closed.iter().map(|c| !c);
-    lp.boundary.segs.retain(|_| kept.next().unwrap_or(true));
-    let mut kept = closed.iter().map(|c| !c);
-    lp.data.retain(|_| kept.next().unwrap_or(true));
+    (lp.boundary.segs, lp.data) = long
+        .into_iter()
+        .flat_map(|(seg, run)| std::iter::once(seg).chain(run))
+        .unzip();
+}
+
+/// How far (tolerances) the ends of two arcs may be moved along them to meet.
+const ARC_REACH: f64 = 2.0;
+
+/// A run of short segments with no two points in a row nearer than `tol`, as lines; empty where
+/// it ends that near its start.
+fn thinned<T: Clone>(run: &[(Seg2, T)], tol: f64) -> Vec<(Seg2, T)> {
+    let Some((last, _)) = run.last() else {
+        return Vec::new();
+    };
+    let end = last.end();
+    let mut kept: Vec<(Point2, &T)> = Vec::new();
+    for (s, data) in run {
+        let p = s.start();
+        if kept.last().is_none_or(|(q, _)| p.distance(*q) >= tol) {
+            kept.push((p, data));
+        }
+    }
+    while kept.last().is_some_and(|(q, _)| end.distance(*q) < tol) {
+        kept.pop();
+    }
+    // The first point is the segment before's end: a run back to it is one point.
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let ends: Vec<Point2> = kept.iter().skip(1).map(|(p, _)| *p).chain([end]).collect();
+    kept.iter()
+        .zip(ends)
+        .map(|((a, data), b)| (Seg2::Line { a: *a, b }, (*data).clone()))
+        .collect()
+}
+
+/// Where `prev` and `next`, whose facing ends are a step apart, are made to meet.
+fn meeting(prev: &Seg2, next: &Seg2, tol: f64) -> Option<Point2> {
+    let (from, to) = (prev.end(), next.start());
+    let middle = Point2::new(0.5 * (from.x + to.x), 0.5 * (from.y + to.y));
+    match (looseness(prev), looseness(next)) {
+        (0, 0) => circles_meet(prev, next, middle)
+            .filter(|p| p.distance(from).max(p.distance(to)) <= ARC_REACH * tol),
+        (p, q) if p > q => Some(to),
+        (p, q) if p < q => Some(from),
+        _ => Some(middle),
+    }
+}
+
+/// The point nearest `near` where the circles of two arcs cross.
+fn circles_meet(a: &Seg2, b: &Seg2, near: Point2) -> Option<Point2> {
+    let (
+        Seg2::Arc {
+            center: c1,
+            radius: r1,
+            ..
+        },
+        Seg2::Arc {
+            center: c2,
+            radius: r2,
+            ..
+        },
+    ) = (*a, *b)
+    else {
+        return None;
+    };
+    let d = c1.distance(c2);
+    let along = (d * d + (r1 - r2) * (r1 + r2)) / (2.0 * d);
+    let off = ((r1 - along) * (r1 + along)).sqrt();
+    let (x, y) = ((c2.x - c1.x) / d, (c2.y - c1.y) / d);
+    let at = |off: f64| {
+        Point2::new(
+            c1.x + x * along - y * off,
+            c1.y + y * along + x * off,
+        )
+    };
+    let (p, q) = (at(off), at(-off));
+    let p = if p.distance(near) <= q.distance(near) { p } else { q };
+    (p.x.is_finite() && p.y.is_finite()).then_some(p)
 }
 
 /// How freely an end of `s` moves by a hair: an arc's not at all, a line's or a conic's with the
@@ -430,8 +532,8 @@ fn looseness(s: &Seg2) -> u8 {
     }
 }
 
-/// `s` with its start carried to `at`, a free-form segment keeping its tangent there. An arc stays
-/// as it is.
+/// `s` with its start carried to `at`, a free-form segment keeping its tangent there. An arc keeps
+/// its centre and radius, and starts at the angle of `at`.
 fn carried(s: &Seg2, at: Point2) -> Seg2 {
     let by = at - s.start();
     let mut s = *s;
@@ -450,7 +552,20 @@ fn carried(s: &Seg2, at: Point2) -> Seg2 {
                 *q += by;
             }
         }
-        Seg2::Arc { .. } => {}
+        Seg2::Arc {
+            center,
+            start,
+            sweep,
+            ..
+        } => {
+            // An arc's own end is where it starts already.
+            if by.x != 0.0 || by.y != 0.0 {
+                let (from, to) = (at - by - *center, at - *center);
+                let turn = det::atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y);
+                *start += turn;
+                *sweep -= turn;
+            }
+        }
     }
     s
 }
