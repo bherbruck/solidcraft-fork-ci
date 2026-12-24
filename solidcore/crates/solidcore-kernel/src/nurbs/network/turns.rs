@@ -54,9 +54,24 @@
 //! the other curve turns back at every length: such a surface is given as it is, and named
 //! ([`SideNote::TurnsBack`]).
 //!
-//! What is done. A net that passes the test is not touched. Else the sides at strength 1, the
-//! network's own length, are shortened together by steps of [`EASING`] down to [`MIN_STRENGTH`]
-//! until the net passes, and each is then put back to its full length if the net still passes. A
+//! A net that passes can still belong to a surface that folds. Take a side that is an arc of radius
+//! `R`, left towards its centre, and the same arc `H` above it with no condition. The section is a
+//! parabola across, the tangent is `τ H` long, and every line along is an arc about the same axis,
+//! of radius
+//!
+//! ```text
+//! ρ(v) = R − τ H v (1 − v),   least R − τ H / 4 at v = ½
+//! ```
+//!
+//! Past `τ H = 4 R` it goes through 0 twice: the surface runs through the axis and back, and its
+//! normal reverses each time. The net's middle row is an arc too, of radius `R − τ H / 2 < 0`, whose
+//! steps turn by as little as the side's own, and its columns turn by `180° − atan(2 / τ)`, 117° at
+//! the full length. So the surface is read as well ([`folded_at`]): a point where its normal vanishes is a fold.
+//!
+//! What is done. A net that passes the test, of a surface not shown to fold, is not touched. Else
+//! the sides at strength 1, the network's own length, are shortened together by steps of [`EASING`]
+//! down to [`MIN_STRENGTH`] until both pass, and each is then put back to its full length if both
+//! still pass. A
 //! strength is the factor `τ`, so the direction of the tangent, and with G2 the curvature, are met
 //! as they were (the module documentation of [`super`]). A strength the caller chose is kept: it
 //! was asked for, and one that overhangs is a surface callers build on purpose.
@@ -65,8 +80,8 @@
 //! fixed number of nets, and a net that cannot be read leaves the surface as it was. No recursion.
 
 use super::{
-    at_strengths, check_folds, collapse_sides, gt, skinned, surface, Across, Continuity, CurveId,
-    Made, Network, Step, Stop, Tolerances, Track, MIN_STRENGTH, OP,
+    at_strengths, check_folds, collapse_sides, folded_at, gt, skinned, surface, Across, Continuity,
+    CurveId, Made, Network, Step, Stop, Tolerances, Track, MIN_STRENGTH, OP,
 };
 use crate::error::Result;
 use crate::geom::spline_space::Linear;
@@ -107,6 +122,13 @@ pub enum SideNote {
     /// tried cured it, or the tangent strength was the caller's own. The surface is as asked, but a
     /// check of the body it is stitched into refuses it.
     TurnsBack {
+        /// The curve.
+        curve: CurveId,
+    },
+    /// The surface folds over itself inside, nearest this conditioned curve, though its control net
+    /// does not double back, and no shorter tangent tried cured it, or the tangent strength was the
+    /// caller's own. The surface is as asked; no check of the body it is stitched into sees it.
+    Folds {
         /// The curve.
         curve: CurveId,
     },
@@ -221,6 +243,17 @@ fn doubles_back(k: &Kernel, folds: &FoldTests, s: &BSplineSurface) -> Step<bool>
     }
 }
 
+/// Where the surface of `made` folds ([`folded_at`]). One that cannot be read is taken as one that
+/// does not, as in [`doubles_back`].
+fn shown_fold(k: &Kernel, made: &Made) -> Step<Option<[f64; 4]>> {
+    if let Ok(at) = folded_at(k, made) {
+        Ok(at)
+    } else {
+        k.check_cancelled(OP)?;
+        Ok(None)
+    }
+}
+
 /// The fitted parts a loft's net is skinned from: another tangent length only scales them, with
 /// no curve fitted again and no face asked again.
 pub(super) struct Loft {
@@ -255,10 +288,24 @@ impl Loft {
     }
 }
 
+/// The conditioned side nearest the cell `[u0, u1, v0, v1]` where the surface folds (parameters run
+/// from 0 to 1), the first of those as near.
+fn nearest(sides: &[Side], [u0, u1, v0, v1]: [f64; 4]) -> Option<CurveId> {
+    #[allow(clippy::cast_precision_loss)]
+    let gap = |s: &Side| {
+        let (lo, hi) = if s.along_u { (v0, v1) } else { (u0, u1) };
+        ((lo + hi) / 2.0 - s.end as f64).abs()
+    };
+    sides
+        .iter()
+        .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+        .map(|s| s.curve)
+}
+
 /// How well a net tried serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Fits {
-    /// It doubles back.
+    /// It doubles back, or the surface folds.
     No,
     /// It passes the test, but a row beside a side that may be shortened still runs back.
     Passes,
@@ -311,7 +358,7 @@ fn tried<'a>(
             at_strengths(k, us, vs, network, tol, &strength)?
         };
         let s = surface(&other.su, &other.sv, &other.net)?;
-        if doubles_back(k, folds, &s)? {
+        if doubles_back(k, folds, &s)? || shown_fold(k, &other)?.is_some() {
             return Ok((s, Fits::No));
         }
         if !other.checks.is_empty() {
@@ -343,7 +390,7 @@ fn tried<'a>(
 
 /// The surface of `made`, with the tangents that turn it back over itself shortened (the module
 /// documentation), and what was done: nothing to say, and `made`'s own net to the bit, where it
-/// does not double back, or the caller hands in no tests to tell.
+/// does not double back and it is not shown to fold, or the caller hands in no tests to tell.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn settle<'a>(
     k: &Kernel,
@@ -360,14 +407,21 @@ pub(super) fn settle<'a>(
     let Some(folds) = folds.filter(|_| !sides.is_empty()) else {
         return Ok((full, Vec::new()));
     };
-    if !doubles_back(k, folds, &full)? {
-        return Ok((full, Vec::new()));
-    }
+    let fold = if doubles_back(k, folds, &full)? {
+        None
+    } else {
+        let Some(at) = shown_fold(k, made)? else {
+            return Ok((full, Vec::new()));
+        };
+        Some(at)
+    };
     let turns = || -> Vec<SideNote> {
-        at_fault(folds, &made.net, &sides)
-            .map(|curve| SideNote::TurnsBack { curve })
-            .into_iter()
-            .collect()
+        match fold {
+            Some(at) => nearest(&sides, at).map(|curve| SideNote::Folds { curve }),
+            None => at_fault(folds, &made.net, &sides).map(|curve| SideNote::TurnsBack { curve }),
+        }
+        .into_iter()
+        .collect()
     };
     if !sides.iter().any(Side::free) {
         return Ok((full, turns()));

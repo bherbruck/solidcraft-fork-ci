@@ -1,0 +1,26 @@
+{
+  "en": {
+    "diagnostic.boundary_side_folds": "Boundary Surface: the surface folds over itself near {side}: try another tangent strength or continuity there"
+  },
+  "ar": {
+    "diagnostic.boundary_side_folds": "سطح حدودي: يتداخل السطح مع نفسه في طيّة قرب {side}: جرّب شدة مماس أو استمرارية أخرى هناك"
+  },
+  "de": {
+    "diagnostic.boundary_side_folds": "Begrenzungsfläche: Die Fläche faltet sich nahe {side} über sich selbst: Versuchen Sie dort eine andere Tangentenstärke oder Stetigkeit"
+  },
+  "he": {
+    "diagnostic.boundary_side_folds": "משטח גבולות: המשטח מתקפל על עצמו ליד {side}: נסו שם עוצמת משיק או רציפות אחרת"
+  },
+  "ja": {
+    "diagnostic.boundary_side_folds": "境界サーフェス: サーフェスが {side} の近くで自身に重なって折れています。そこで別の接線の強さまたは連続性を試してください"
+  },
+  "ko": {
+    "diagnostic.boundary_side_folds": "바운더리 서피스: 서피스가 {side} 근처에서 스스로 겹쳐 접힙니다. 그곳에 다른 접선 강도나 연속성을 사용해 보세요"
+  },
+  "vi": {
+    "diagnostic.boundary_side_folds": "Tạo mặt từ biên dạng (Boundary Surface): mặt cong gấp chồng lên chính nó gần {side}: hãy thử độ mạnh tiếp tuyến hoặc độ liên tục khác tại đó"
+  },
+  "zh": {
+    "diagnostic.boundary_side_folds": "边界曲面：曲面在 {side} 附近自身折叠：请在该处尝试其他切线强度或连续性"
+  }
+}

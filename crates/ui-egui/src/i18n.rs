@@ -340,11 +340,14 @@ fn delete_face_grew(locale: Locale, text: &str) -> Option<String> {
 fn boundary_turns_back(locale: Locale, text: &str) -> Option<String> {
     const EASED: &str = "Boundary Surface: the tangent across ";
     const TURNS: &str = "Boundary Surface: the surface turns back over itself near ";
+    const FOLDS: &str = "Boundary Surface: the surface folds over itself near ";
     // The note `from` starts with, translated, and the text after it.
     let note = |from: &str| -> Option<(usize, String)> {
         let (id, side, strength) = if let Some(after) = from.strip_prefix(EASED) {
             let (side, after) = after.split_once(" is shortened to strength ")?;
             ("diagnostic.boundary_side_eased", side, after.split_once(", ")?.0)
+        } else if let Some(after) = from.strip_prefix(FOLDS) {
+            ("diagnostic.boundary_side_folds", after.split_once(": ")?.0, "")
         } else {
             let (side, _) = from.strip_prefix(TURNS)?.split_once(", ")?;
             ("diagnostic.boundary_side_turns_back", side, "")
@@ -1548,14 +1551,16 @@ mod tests {
         // 0.75^5 = 0.2373
         let eased = boundary_notice(&BoundaryNote::Eased { label: "U2".into(), strength: 0.237_304_687_5 });
         let turns = boundary_notice(&BoundaryNote::TurnsBack { label: "V1".into() });
-        let message = format!("{eased}; {turns}");
+        let folds = boundary_notice(&BoundaryNote::Folds { label: "U1".into() });
+        let message = format!("{eased}; {turns}; {folds}");
         assert_eq!(Locale::for_language("en").diagnostic(&message), message);
         for language in ["ar", "de", "he", "ja", "ko", "vi", "zh"] {
             let locale = Locale::for_language(language);
             let expected = format!(
-                "{}; {}",
+                "{}; {}; {}",
                 locale.format("diagnostic.boundary_side_eased", &[("side", "U2"), ("strength", "0.2373")]),
-                locale.format("diagnostic.boundary_side_turns_back", &[("side", "V1")])
+                locale.format("diagnostic.boundary_side_turns_back", &[("side", "V1")]),
+                locale.format("diagnostic.boundary_side_folds", &[("side", "U1")])
             );
             let translated = locale.diagnostic(&message);
             assert_eq!(translated, expected, "{language}");

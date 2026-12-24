@@ -167,14 +167,18 @@
 //!   The check runs only for strengths above 1 (a [`FoldCheck`] is made only there), so a
 //!   network whose strengths are all at most 1 is never refused by it, and strength 1 builds
 //!   without it, bit for bit the construction without a strength. Below 1 the sections derived
-//!   above do not stop: across two curves the part of the section's derivative along `D` at
+//!   above do not stop (a side that bends can still turn the lines along it back at any strength,
+//!   which [`folded_at`] reads): across two curves the part of the section's derivative along `D` at
 //!   `φ = 0` is `|D| (σ + 2 (1 − σ) v) ≥ σ |D|`, and two conditions stay inside Fritsch and
 //!   Carlson's square.
 //! - A surface whose control net doubles back on itself beside a conditioned side is a surface no
 //!   body can be stitched from, though it was built: the tangent is as long as the step across,
 //!   and the side may bend more tightly than that. A side at strength 1 is then built with a
 //!   shorter tangent, at which the net does not double back; the `turns` module has the condition
-//!   and its proof. A network whose net does not double back is not touched.
+//!   and its proof. The surface can fold where its net does not double back: along a side that
+//!   bends evenly the net's rows run backward a little at each step, and no two steps turn far.
+//!   So the surface itself is read too, for a point where its normal vanishes ([`folded_at`]). A
+//!   network whose net does not double back and whose surface is not shown to fold is not touched.
 //! - The three surfaces are brought into one space ([`embed`]: Bézier degree elevation and knot
 //!   insertion) and summed.
 //! - A side may collapse to a point ([`PointCurve`]: the apex of a three-sided patch, where the
@@ -5264,6 +5268,101 @@ fn check_folds(
     } else {
         not_proved(named, largest)
     }
+}
+
+/// A derivative of the surface along one parameter whose part square to the other's is within this
+/// share of the largest one of its kind on the surface counts as 0 ([`folded_at`]): the share of a
+/// field its fit may be off by ([`FIELD_FLOOR`]).
+const PINCH_SHARE: f64 = FIELD_FLOOR;
+
+/// How many times [`folded_at`] quarters a cell it has not decided. A pinch is a point, and the
+/// part that counts as 0 round it is about [`PINCH_SHARE`] of the patch wide: `2^-16` is a sixth
+/// of that. Only the cells round a pinch get there.
+const PINCH_LEVELS: usize = 16;
+
+/// The cells [`folded_at`] may enclose beyond one per patch.
+const PINCH_EXTRA_CELLS: usize = 1 << 13;
+
+/// How near, in parameter, to a corner of the surface or to a side that is one point a cell is
+/// left out by [`folded_at`]: the normal vanishes there on surfaces that do not fold (two sides
+/// that meet smoothly, an apex).
+const PINCH_CLEAR: f64 = 0.01;
+
+/// Where the surface of `made` is shown to fold over itself: the parameters `[u0, u1, v0, v1]` of
+/// a cell inside it with a point where its normal `N = S_u × S_v` vanishes. `None` where no such
+/// point was shown, which is not a proof that there is none.
+///
+/// The predicate is [`check_folds`]'s `q ≤ 0` (the module documentation), read both ways: with the
+/// part of `S_v` square to `S_u`, as there, and with the part of `S_u` square to `S_v`. A strength
+/// above 1 stops the sections across, so that `S_v` vanishes; a side that bends more tightly than
+/// the surface runs inward from it turns the lines along it back, so that `S_u` does, and there
+/// `|N| / |S_u|` stays as large as `S_v`.
+fn folded_at(k: &Kernel, made: &Made) -> Step<Option<[f64; 4]>> {
+    let patches = fold_patches(&made.su, &made.sv, &made.net, 0.0)?;
+    let mut largest = [0.0f64; 2];
+    for p in &patches {
+        let [u0, u1, v0, v1] = p.rect;
+        for ((most, d), h) in largest.iter_mut().zip(&p.d).zip([u1 - u0, v1 - v0]) {
+            let [x, y, z] = d;
+            for ((x, y), z) in
+                x.f.coefficients()
+                    .iter()
+                    .zip(y.f.coefficients())
+                    .zip(z.f.coefficients())
+            {
+                *most = most.max(Vec3::new(*x, *y, *z).length() / h);
+            }
+        }
+    }
+    let [most_u, most_v] = largest;
+    let orients = [(true, PINCH_SHARE * most_v), (false, PINCH_SHARE * most_u)];
+    // the sides that are one point: at the first and last u, and at the first and last v
+    let single = |points: &mut dyn Iterator<Item = Option<&Vec3>>| -> bool {
+        let first = points.next().flatten();
+        points.all(|p| p == first)
+    };
+    let net = &made.net;
+    let at_u =
+        [net.first(), net.last()].map(|c| c.is_some_and(|c| single(&mut c.iter().map(Some))));
+    let at_v = [
+        single(&mut net.iter().map(|c| c.first())),
+        single(&mut net.iter().map(|c| c.last())),
+    ];
+    let near = |lo: f64, hi: f64| [lo < PINCH_CLEAR, hi > 1.0 - PINCH_CLEAR];
+    let left_out = |[u0, u1, v0, v1]: [f64; 4]| {
+        let (u, v) = (near(u0, u1), near(v0, v1));
+        let on = |near: [bool; 2], single: [bool; 2]| {
+            near.into_iter()
+                .zip(single)
+                .any(|(near, single)| near && single)
+        };
+        (u.contains(&true) && v.contains(&true)) || on(u, at_u) || on(v, at_v)
+    };
+    let b = Binomials::new();
+    let mut work = FoldWork {
+        k,
+        left: PINCH_EXTRA_CELLS.saturating_add(patches.len()),
+    };
+    let mut stack = first_cells(patches, None)?;
+    while let Some(cell) = stack.pop() {
+        if !work.spend()? {
+            return Ok(None);
+        }
+        let sign = cell_sign(&cell.d, &orients, cell.h, &b)?;
+        if sign == FoldSign::Regular {
+            continue;
+        }
+        let out = left_out(cell.rect);
+        if sign == FoldSign::Folds && !out {
+            return Ok(Some(cell.rect));
+        }
+        // (a cell at a corner or a point is quartered only to clear the rest of it)
+        let last = if out { FOLD_LEVELS } else { PINCH_LEVELS };
+        if cell.level < last {
+            stack.extend(cell.quarters());
+        }
+    }
+    Ok(None)
 }
 
 /// `true` when `xs` increase strictly, `false` when they decrease strictly, `None` otherwise.
@@ -10403,5 +10502,83 @@ mod tests {
         ]);
         assert!(net_doubles_back(&s));
         assert_eq!(notes, vec![SideNote::TurnsBack { curve: u_id(0) }]);
+    }
+
+    /// 120° of a circle of radius 30 about the z axis, at height `z`.
+    fn arc_at<'a>(z: f64, condition: Option<(Continuity, f64)>) -> NetworkCurve<'a> {
+        let c = NetworkCurve {
+            curve: Box::new(F(move |s: f64| {
+                let a = (120.0 * (s - 0.5)).to_radians();
+                v(30.0 * a.cos(), 30.0 * a.sin(), z)
+            })),
+            condition: condition
+                .map(|(g, _)| Condition::new(g, Box::new(FlatBeside(-1.0)) as Box<dyn CrossFace>)),
+        };
+        match condition {
+            Some((_, strength)) => strong(c, strength),
+            None => c,
+        }
+    }
+
+    /// The `turns` module's closed form (#39241): an arc of radius 30, and the same arc 270 mm
+    /// above it that the surface leaves towards the axis. The lines along are arcs of radius
+    /// `30 - 270 τ v (1 - v)`, 30 - 67.5 τ at the least, so the surface runs through the axis and
+    /// back from `τ = 4 / 9 = 0.444` up. Stitch's test of the net passes at every strength. 0.45
+    /// folds and is named; 0.44, whose tightest line has radius 0.3, does not.
+    #[test]
+    fn a_surface_that_folds_with_a_net_that_does_not_is_named() {
+        for (strength, folds) in [(0.45, true), (0.44, false), (0.9, true), (0.2, false)] {
+            let (s, notes) = noted(vec![
+                arc_at(0.0, None),
+                arc_at(270.0, Some((Continuity::G1, strength))),
+            ]);
+            assert!(!net_doubles_back(&s), "{strength}");
+            let named = if folds {
+                vec![SideNote::Folds { curve: u_id(1) }]
+            } else {
+                vec![]
+            };
+            assert_eq!(notes, named, "{strength}");
+            let s = s.nurb.as_ref().unwrap();
+            let (du, dv) = domain(s);
+            let least = 30.0 - 67.5 * strength;
+            let (u, w) = (f64::midpoint(du[0], du[1]), f64::midpoint(dv[0], dv[1]));
+            let p = s.derivs(u, w, Side::Left, Side::Left, false, 0, 0).unwrap()[0][0];
+            assert!((p.x - least).abs() < 1e-3, "{strength}: {p:?}");
+        }
+    }
+
+    /// The same at the network's own length, which may be shortened: the first length of 0.75,
+    /// 0.75², ... at which the net's middle row, of radius `30 - 135 τ`, runs the arc's own way is
+    /// `0.75^6 = 0.178`, below `30 / 135 = 0.222`.
+    #[test]
+    fn a_tangent_that_folds_the_surface_inside_is_shortened() {
+        let (s, notes) = noted(vec![
+            arc_at(0.0, None),
+            arc_at(270.0, Some((Continuity::G1, 1.0))),
+        ]);
+        let strength = 0.75f64.powi(6);
+        let curve = u_id(1);
+        assert_eq!(notes, vec![SideNote::Eased { curve, strength }]);
+        let s = s.nurb.as_ref().unwrap();
+        let (du, dv) = domain(s);
+        for k in 0..=20 {
+            let u = du[0] + (du[1] - du[0]) * f64::from(k) / 20.0;
+            let off = normal_off(s, u, dv[1], v(0.0, 0.0, 1.0));
+            assert!(off < 1e-6, "{off}° at {u}");
+        }
+    }
+
+    /// A side that is one point has no normal there and does not fold: arcs up to a cone's apex.
+    #[test]
+    fn a_side_that_is_a_point_is_no_fold() {
+        let (_, notes) = noted(vec![
+            arc_at(0.0, Some((Continuity::G1, 0.2))),
+            NetworkCurve {
+                curve: Box::new(PointCurve(v(0.0, 0.0, 40.0))),
+                condition: None,
+            },
+        ]);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 }

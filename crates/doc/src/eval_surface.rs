@@ -2078,7 +2078,8 @@ fn network_sources(
 }
 
 /// What Boundary Surface says of a side whose tangent, at its full length, turns the surface back
-/// over itself (#37172): the strength it was built with there, or that Stitch will refuse it.
+/// over itself (#37172): the strength it was built with there, that Stitch will refuse it, or that
+/// it folds over itself (#39241).
 pub fn boundary_notice(note: &kernel::BoundaryNote) -> String {
     match note {
         kernel::BoundaryNote::Eased { label, strength } => format!(
@@ -2087,6 +2088,10 @@ pub fn boundary_notice(note: &kernel::BoundaryNote) -> String {
         ),
         kernel::BoundaryNote::TurnsBack { label } => format!(
             "Boundary Surface: the surface turns back over itself near {label}, so Stitch refuses it: \
+             try another tangent strength or continuity there"
+        ),
+        kernel::BoundaryNote::Folds { label } => format!(
+            "Boundary Surface: the surface folds over itself near {label}: \
              try another tangent strength or continuity there"
         ),
     }

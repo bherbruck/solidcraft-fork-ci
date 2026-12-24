@@ -1124,6 +1124,9 @@ pub enum BoundaryNote {
     /// The surface turns back over itself beside this curve, and Stitch refuses it: no shorter
     /// tangent tried cured it, or the tangent strength was the user's own.
     TurnsBack { label: String },
+    /// The surface folds over itself inside, nearest this curve, where Stitch does not see it: no
+    /// shorter tangent tried cured it, or the tangent strength was the user's own.
+    Folds { label: String },
 }
 
 /// The kind of surface a face lies on, as a person modelling would name it.

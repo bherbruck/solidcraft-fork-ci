@@ -1,0 +1,1 @@
+make: a boundary surface with G1 or G2 that folded over itself inside is built with a shorter tangent there (#39241)

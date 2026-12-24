@@ -765,6 +765,96 @@ fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
     }
 }
 
+/// A sheet lofted through three fit point splines at y = -130, 0 and 130, whose points stand at
+/// x = -260, -90, 90 and 260 at the heights `rows`, trimmed along the control point spline `cut`
+/// to the side of `keep`.
+fn cut_sheet(s: &mut Session, name: &str, rows: [[f64; 4]; 3], cut: &[[f64; 2]], keep: [f64; 3]) {
+    let mut drawn = Vec::new();
+    for (k, (row, offset)) in rows.iter().zip([-130, 0, 130]).enumerate() {
+        let sketch = format!("{name}{k}");
+        run(s, "sketch.create", json!({"plane": "XZ", "offset": offset, "name": sketch}));
+        // a sketch point (u, v) of an XZ sketch is the model's (u, offset, -v)
+        let points: Vec<[f64; 2]> = [-260.0, -90.0, 90.0, 260.0].into_iter().zip(row).map(|(x, z)| [x, -z]).collect();
+        let curve = first(&run(s, "sketch.spline.fit_point", json!({"points": points}))["curves"]);
+        run(s, "sketch.finish", json!({}));
+        drawn.push(json!({"sketch": sketch, "curves": [curve]}));
+    }
+    run(s, "surface.loft", json!({"sections": drawn, "body_name": name}));
+    let tool = format!("Cut {name}");
+    run(s, "sketch.create", json!({"plane": "XY", "name": tool}));
+    run(s, "sketch.spline.control_point", json!({"points": cut}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "surface.trim", json!({"body": name, "curves": {"sketch": tool}, "keep": [keep]}));
+}
+
+/// #39241: the three pairs of cut sheets of the report. Each surface folded over itself inside,
+/// where its normal vanishes at a point, with a control net that passes Stitch's test, so nothing
+/// said so and Stitch took it. The first and the third have the kernel's own tangent length, which
+/// is shortened now, and still stitch to one body of three faces. The second has a strength the
+/// user gave (0.3), which is kept, and the result names the fold.
+#[cfg(feature = "solidcore")]
+#[test]
+fn a_boundary_surface_that_folds_inside_is_shortened_or_named() {
+    let flat = |z: f64| [[z; 4]; 3];
+    // 1: flat, G2
+    let mut s = Session::default();
+    cut_sheet(&mut s, "L", flat(0.0), &[[-46.2303, -140.0], [138.0794, -50.0], [138.0794, 50.0], [-46.2303, 140.0]], [-240.0, 0.0, 0.0]);
+    cut_sheet(&mut s, "R", flat(392.125565), &[[0.3203, -140.0], [182.9265, -20.0], [182.9265, 20.0], [0.3203, 140.0]], [240.0, 0.0, 392.125565]);
+    let shortened = |s: &mut Session, u: Value| {
+        let made = run(s, "surface.boundary", json!({"u": u, "body_name": "Mid"}));
+        let warning = made["warning"].as_str().unwrap_or_default();
+        assert!(warning.contains("the tangent across U2 is shortened to strength 0."), "{made}");
+        let stitched = run(s, "surface.stitch", json!({"bodies": ["L", "R", "Mid"], "allow_open": true}));
+        let bodies: Vec<&Value> = ["created_bodies", "changed_bodies"].iter().filter_map(|k| stitched[*k].as_array()).flatten().collect();
+        assert_eq!(bodies.len(), 1, "one sheet: {stitched}");
+        let faces = run(s, "model.faces", json!({"body": bodies[0]}));
+        assert_eq!(faces["faces"].as_array().map(Vec::len), Some(3), "{faces}");
+    };
+    shortened(
+        &mut s,
+        json!([
+            {"body": "L", "edges": [[92.001975, -1.8e-05, 0.0]], "continuity": "g0"},
+            {"body": "R", "edges": [[137.27495, -2.8e-05, 392.125565]], "continuity": "g2"},
+        ]),
+    );
+
+    // 3: slightly curved, G2
+    let mut s = Session::default();
+    let left = [[-5.476055, 3.084795, -4.655765, 0.751344], [1.344407, 1.476226, -0.161901, -3.764785], [-5.035335, -0.366546, -3.025555, 0.702571]];
+    let right = [
+        [309.209519, 315.710322, 312.380696, 313.481458],
+        [319.237221, 311.963269, 314.143179, 312.327779],
+        [320.066712, 318.813402, 314.227886, 314.15683],
+    ];
+    let cut = [[67.455, -140.0], [67.455, -82.9131], [-154.9389, -5.0], [-154.9389, 5.0], [67.455, 82.9131], [67.455, 140.0]];
+    cut_sheet(&mut s, "L", left, &cut, [-240.0, 0.0, 0.0]);
+    cut_sheet(&mut s, "R", right, &[[-69.4445, -140.0], [137.3405, -1.0], [137.3405, 1.0], [-69.4445, 140.0]], [240.0, 0.0, 314.175674]);
+    shortened(
+        &mut s,
+        json!([
+            {"body": "L", "edges": [[-5.618625, -62.251985, 0.892141]], "continuity": "g0"},
+            {"body": "R", "edges": [[85.644243, 0.021676, 314.103138]], "continuity": "g2"},
+        ]),
+    );
+
+    // 2: flat, G1 with a strength of 0.3 on the second side
+    let mut s = Session::default();
+    cut_sheet(&mut s, "L", flat(0.0), &[[70.2203, -140.0], [-102.7157, -50.0], [-102.7157, 50.0], [70.2203, 140.0]], [-240.0, 0.0, 0.0]);
+    let cut = [[84.6612, -140.0], [84.6612, -80.4433], [-25.1266, -20.0], [-25.1266, 20.0], [84.6612, 80.4433], [84.6612, 140.0]];
+    cut_sheet(&mut s, "R", flat(393.879519), &cut, [-240.0, 0.0, 393.879519]);
+    let made = run(
+        &mut s,
+        "surface.boundary",
+        json!({"u": [
+            {"body": "L", "edges": [[-59.4817, -2.1e-05, 0.0]], "continuity": "g1"},
+            {"body": "R", "edges": [[-18.264863, 0.0, 393.879519]], "continuity": "g1", "strength": 0.3},
+        ], "body_name": "Mid"}),
+    );
+    let warning = made["warning"].as_str().unwrap_or_default();
+    assert!(!warning.contains("across U2 is shortened"), "a strength given is kept: {made}");
+    assert!(warning.contains("folds over itself near") || warning.contains("across U1 is shortened"), "{made}");
+}
+
 /// `boundary-beside-a-bend-0.71.0.sc`: the two sheets of [`sheets_cut_along_a_bend`] and the G1
 /// surface `Mid` between them, saved by SolidCraft 0.71.0, whose surface turns back over itself
 /// beside `Right`. The design opens as saved, the note says Mid came out differently, and Undo

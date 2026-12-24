@@ -334,6 +334,7 @@ fn side_note(n: SideNote, u: &[BoundaryCurve], v: &[BoundaryCurve]) -> BoundaryN
     match n {
         SideNote::Eased { curve, strength } => BoundaryNote::Eased { label: label_of(curve, u, v), strength },
         SideNote::TurnsBack { curve } => BoundaryNote::TurnsBack { label: label_of(curve, u, v) },
+        SideNote::Folds { curve } => BoundaryNote::Folds { label: label_of(curve, u, v) },
     }
 }
 
