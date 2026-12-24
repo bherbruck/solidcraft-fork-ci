@@ -4200,6 +4200,44 @@ mod tests {
         assert_eq!(got["ok"], true, "{got}");
     }
 
+    /// How long one frame of the window takes while an import's check runs and an agent asks something.
+    #[test]
+    fn rev_import_check_and_an_agents_command() {
+        for (command, params) in [
+            ("inspect.measure", json!({})),
+            ("inspect.summary", json!({})),
+            ("timeline.inspect", json!({"features": "all"})),
+            ("selection.clear", json!({})),
+            ("timeline.rename", json!({"feature": "Box1", "name": "Other"})),
+            ("solid.box", json!({"length": 3, "width": 3, "height": 3, "corner": [50, 0, 0], "operation": "new"})),
+        ] {
+            let mut h = desktop_window_with_a_box();
+            let id = h.app.session.doc.features[0].id;
+            let end = h.app.session.model.running_import_check_for_tests(id);
+            assert!(h.app.session.model.checking_imports());
+            let ender = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                end(vec![]);
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            h.app.control_rx = Some(rx);
+            let (request, reply) = ControlRequest::new("engine.execute", json!({"command": command, "params": params}));
+            tx.send(request).unwrap();
+            let start = std::time::Instant::now();
+            let mut longest = std::time::Duration::ZERO;
+            let mut answer = None;
+            while answer.is_none() && start.elapsed().as_secs() < 20 {
+                let t = std::time::Instant::now();
+                h.frames(1);
+                longest = longest.max(t.elapsed());
+                answer = reply.try_recv().ok();
+            }
+            let ok = answer.as_ref().map(|a| a["ok"].clone());
+            println!("REV {command}: longest frame {longest:?}, answered after {:?}, ok {ok:?}", start.elapsed());
+            ender.join().unwrap();
+        }
+    }
+
     /// A request for a background tab held for its design's checks keeps waiting when a read
     /// answered on a copy comes meanwhile: the window waits for those checks once per hold, not
     /// again after each such read.
