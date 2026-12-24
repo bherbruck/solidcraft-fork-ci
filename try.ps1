@@ -16,21 +16,21 @@ function Try-Path($name, $mode, $arg, $folder, $selected) {
   $b = New-Object Drawing.Bitmap 1024, 768; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$pwd/shots/$($name -replace '[^a-z0-9]+', '-').png")
 }
 New-Item -ItemType Directory shots -Force | Out-Null
-$f = 'C:\show test\a, b=c & (d) é'; New-Item -ItemType Directory $f -Force | Out-Null
-$p = "$f\My part, v=2.sc"; Set-Content -LiteralPath $p '{}'
-New-Item -ItemType Directory 'C:\plain' -Force | Out-Null; Set-Content 'C:\plain\part.sc' '{}'; Set-Content 'C:\root part.sc' '{}'; Set-Content 'C:\plain\%TEMP%.sc' '{}'
-Try-Path 'warm up' raw '"C:\plain"' 'C:\plain' ''
-Try-Path 'plain file' show 'C:\plain\part.sc' 'C:\plain' 'C:\plain\part.sc'
-Try-Path 'spaces comma equals' show $p $f $p
-Try-Path 'percent name' show 'C:\plain\%TEMP%.sc' 'C:\plain' 'C:\plain\%TEMP%.sc'
-Try-Path 'gone in odd folder' show "$f\gone.sc" $f ''
-Try-Path 'gone in plain folder' show 'C:\plain\gone.sc' 'C:\plain' ''
-Try-Path 'file in drive root' show 'C:\root part.sc' 'C:\' 'C:\root part.sc'
-Try-Path 'gone in drive root' show 'C:\gone.sc' 'C:\' ''
-Try-Path 'gone in D root' show 'D:\gone.sc' 'D:\' ''
-Try-Path 'gone on a share' show '\\localhost\C$\gone.sc' '\\localhost\C$' ''
-Try-Path 'file on a share' show '\\localhost\C$\plain\part.sc' '\\localhost\C$\plain' '\\localhost\C$\plain\part.sc'
-Try-Path 'relative gone' show 'no-such-part.sc' "$pwd" ''
-Try-Path 'root unquoted' raw 'C:\' 'C:\' ''
-Try-Path 'gone folder too' show 'C:\no such folder\gone.sc' 'C:\no such folder' ''
+$n = 0
+function Fresh($file) { $script:n++; $d = "C:\t\f$script:n"; New-Item -ItemType Directory $d -Force | Out-Null; Set-Content -LiteralPath "$d\$file" '{}'; "$d\$file" }
+Try-Path 'warm up' raw '"C:\Windows"' 'C:\Windows' ''
+foreach ($round in 1..3) {
+  foreach ($file in 'part.sc', 'my part.sc', 'a,b.sc', 'a=b.sc') {
+    $p = Fresh $file; $d = Split-Path $p
+    Try-Path "$round $file first visit" show $p $d $p
+    Try-Path "$round $file second visit" show $p $d $p
+  }
+}
+foreach ($round in 1..2) {
+  $p = Fresh 'my part.sc'; $d = Split-Path $p; Try-Path "$round all in quotes, first" raw "`"/select,$p`"" $d $p; Try-Path "$round all in quotes, second" raw "`"/select,$p`"" $d $p
+  $p = Fresh 'my part.sc'; $d = Split-Path $p; Try-Path "$round no quotes, first" raw "/select,$p" $d $p; Try-Path "$round no quotes, second" raw "/select,$p" $d $p
+  $p = Fresh 'my part.sc'; $d = Split-Path $p; Try-Path "$round space after comma, first" raw "/select, `"$p`"" $d $p; Try-Path "$round space after comma, second" raw "/select, `"$p`"" $d $p
+}
+Set-Content 'C:\root part.sc' '{}'; Set-Content 'C:\rootpart.sc' '{}'
+foreach ($round in 1..2) { Try-Path "$round root, space" show 'C:\root part.sc' 'C:\' 'C:\root part.sc'; Try-Path "$round root, no space" show 'C:\rootpart.sc' 'C:\' 'C:\rootpart.sc' }
 Close-All; Write-Host "DONE $bad failed"
