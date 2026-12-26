@@ -250,7 +250,9 @@ fn has_wall_within(body: &Body, at: [f64; 3], reach: f64) -> Result<bool> {
 /// from the two alone. A point that does not lie so, or that the kernel cannot place, shows nothing.
 /// Nor does one the result's boundary is known to go through where the result has a wall within
 /// `reach` of it: the operation moved its wall by that little (0: only as far as
-/// [`Body::locate_points`] allows for).
+/// [`Body::locate_points`] allows for). With a `reach`, nor does one that lies on the result's boundary
+/// where no wall of the result goes through it, within a tenth of `reach`: a loose edge or vertex of
+/// the result covers the point, no more (tangency-labs/solidcraft#39348).
 ///
 /// # Errors
 /// Those of [`Body::locate_points`], and with a `reach` those of [`Body::face_distances_within`].
@@ -301,8 +303,15 @@ pub fn refuting_point(
             },
         };
         if *found != known {
-            if let (Some(result), true, PointLocation::OnBoundary) = (result, reach > 0.0, &known) {
-                if has_wall_within(result, *point, reach)? {
+            if let (Some(result), true) = (result, reach > 0.0) {
+                let nothing = if known == PointLocation::OnBoundary {
+                    has_wall_within(result, *point, reach)?
+                } else {
+                    // (a wall left where none belongs is the operand's own, so it goes through the point)
+                    *found == PointLocation::OnBoundary
+                        && !has_wall_within(result, *point, reach / 10.0)?
+                };
+                if nothing {
                     continue;
                 }
             }
