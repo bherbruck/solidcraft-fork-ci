@@ -1105,6 +1105,7 @@ impl ZoneCrossings {
 pub struct WallsApart {
     traced: Cell<bool>,
     met: Cell<bool>,
+    too_near: Cell<bool>,
 }
 
 impl WallsApart {
@@ -1117,6 +1118,18 @@ impl WallsApart {
     /// Notes that one was met.
     pub fn note(&self) {
         self.met.set(true);
+    }
+
+    /// Notes whether the last inset merged was refused because beside such a region it comes
+    /// nearer to a wall than asked, and for nothing a turned seam could cure.
+    pub fn note_too_near(&self, too_near: bool) {
+        self.too_near.set(too_near);
+    }
+
+    /// What [`Self::note_too_near`] noted last.
+    #[must_use]
+    pub fn too_near(&self) -> bool {
+        self.too_near.get()
     }
 
     /// Traces them from here on, or not. Whether one was met since this was last called.

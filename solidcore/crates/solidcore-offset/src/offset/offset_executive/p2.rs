@@ -2705,6 +2705,7 @@ impl OffsetExecutive {
     ) -> Result<Brep> {
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
         self.check_resolvable(OP_EXTENDED, original)?;
+        kernel.walls_apart.note_too_near(false);
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
         // at a vertex has that vertex split into one per fan first: the moved surface meets
         // each side's walls in its own point (`split_moved_face_pinches`). The input here is
@@ -3511,37 +3512,41 @@ impl OffsetExecutive {
             {
                 let wall = self.offset_distance().abs();
                 let open = self.shell_faces();
-                let behind = crate::offset::wall_room::behind_dropped_pieces(
-                    kernel, original, &left_out, open, wall,
-                )?;
-                let fit = self.approximation_tol_3d();
-                let mut lost = false;
-                // a cut outer loop can also cost a pocket beside an opening, too small for the
-                // walls' points to meet, of which no piece is left to look behind
-                let under = if self.outer_loop_cut {
-                    super::cavity::points_under_openings(kernel, original, open, wall)?
-                } else {
-                    Vec::new()
-                };
-                for tried in [Some(behind), Some(under), None] {
-                    let look = tried
-                        .as_ref()
-                        // (the pieces dropped can all lie beside a corner, where they show
-                        // nothing, so the walls' own points are tried as well)
-                        .is_none_or(|points| !points.is_empty());
-                    lost = lost
-                        || look
-                            && super::cavity::solid_where_hollow(
-                                kernel, original, open, wall, fit, &result, tried,
-                            )?
-                            .is_some();
+                // the cut can also leave a bit of the hollow too many, inside the wall: measured
+                // first, as it takes a hundredth of the time the points below take
+                let mut lost = (self.outer_loop_cut || self.region_between_walls)
+                    && !crate::offset::wall_room::wall_kept(kernel, original, &result, open, wall)?;
+                // (solidcraft#37404) two walls too near to one another stay so wherever a seam is
+                // turned to; an inset cut beside its seam is another matter
+                kernel
+                    .walls_apart
+                    .note_too_near(lost && self.region_between_walls && !along_walls);
+                if !lost {
+                    let behind = crate::offset::wall_room::behind_dropped_pieces(
+                        kernel, original, &left_out, open, wall,
+                    )?;
+                    let fit = self.approximation_tol_3d();
+                    // a cut outer loop can also cost a pocket beside an opening, too small for the
+                    // walls' points to meet, of which no piece is left to look behind
+                    let under = if self.outer_loop_cut {
+                        super::cavity::points_under_openings(kernel, original, open, wall)?
+                    } else {
+                        Vec::new()
+                    };
+                    for tried in [Some(behind), Some(under), None] {
+                        let look = tried
+                            .as_ref()
+                            // (the pieces dropped can all lie beside a corner, where they show
+                            // nothing, so the walls' own points are tried as well)
+                            .is_none_or(|points| !points.is_empty());
+                        lost = lost
+                            || look
+                                && super::cavity::solid_where_hollow(
+                                    kernel, original, open, wall, fit, &result, tried,
+                                )?
+                                .is_some();
+                    }
                 }
-                // the cut can also leave a bit of the hollow too many, inside the wall
-                lost = lost
-                    || (self.outer_loop_cut || self.region_between_walls)
-                        && !crate::offset::wall_room::wall_kept(
-                            kernel, original, &result, open, wall,
-                        )?;
                 if lost {
                     let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                     return Err(
@@ -6577,7 +6582,8 @@ fn shell_trying_splits(
 }
 
 /// [`shell_brep_simple_reporting`] with the open faces' pieces as `splits` says: the shell,
-/// and where it is refused the retries with the seams turned clear.
+/// and where it is refused the retries with the seams turned clear, but not where two walls came
+/// out too near to one another ([`crate::kernel::WallsApart::too_near`]): no seam cures that.
 fn shell_trying_clearances(
     kernel: &mut Kernel,
     original: &Brep,
@@ -6586,6 +6592,7 @@ fn shell_trying_clearances(
     splits: OpenSplits,
 ) -> Result<SimpleShell> {
     use crate::offset::shell_seams::Clearance;
+    kernel.walls_apart.note_too_near(false);
     let refused = {
         let (mut source, mut cleared) = cleared_source(kernel, original, faces, Clearance::Holes)?;
         match shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits) {
@@ -6601,6 +6608,9 @@ fn shell_trying_clearances(
             r => return r,
         }
     };
+    if kernel.walls_apart.too_near() && left_open_by_the_merge(&refused) {
+        return Err(refused);
+    }
     match shell_with_rim_clearance(kernel, original, options, faces, splits) {
         Ok(Ok(shell)) => Ok(shell),
         Err(e) if e.is_cancelled() => Err(e),
