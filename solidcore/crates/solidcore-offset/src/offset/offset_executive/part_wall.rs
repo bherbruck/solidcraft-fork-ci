@@ -603,6 +603,13 @@ mod tests {
                 (1..=2).contains(&(more - regions)),
                 "{tries} shells, {first_try} first"
             );
+            // the tries with the regions, which are made first, take nothing from this one: with
+            // all but one check of its own limit spent before, it still has what theirs is
+            if !floor_open {
+                k.second_tries.start(Some(SECOND_TRY_POLLS - 1), false);
+                let (made, _) = shelled(&mut k, &block, &open, false);
+                assert!(made.is_ok(), "{:?}", made.err());
+            }
         }
     }
 }

@@ -724,7 +724,9 @@ face's surface and intersects neighbouring offsets instead of filling convex edg
   traced (`Kernel::walls_apart`), and measured in the same way (solidcraft#37404). This try and the
   one with the regions kept come only where the merge failed or the body was not sound. They start
   no other second try, and share one limit of work (`second_try::within_its_work`), counted in the
-  kernel's checks for a cancellation: a shell that needs more stays refused. The wall may be nearer
+  kernel's checks for a cancellation: a shell that needs more stays refused. The try without slivers
+  (`part_wall`) has its own limit beside theirs. An inset whose wall such a region leaves too near to
+  another one is refused at once, without the tries with the seams turned. The wall may be nearer
   than asked only at an edge past which the hollow opens square (`wall_kept_but_at_rims`): a corner
   left 1.045 of a wall of 2 beside the end of an open slot side (solidcraft#40813).
 - **The loop gaps** (`offset_executive/step_gaps.rs`, `close_loop_gaps`): where an input vertex's

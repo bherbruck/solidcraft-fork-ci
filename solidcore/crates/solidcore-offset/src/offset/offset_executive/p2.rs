@@ -6232,7 +6232,8 @@ pub fn shell_brep_simple_reporting(
         return shell_trying_splits(kernel, original, options, faces);
     }
     kernel.short_walls.cut_off(false);
-    let first = shell_tracing_regions(kernel, original, options, faces);
+    let mut beside = 0;
+    let first = shell_tracing_regions(kernel, original, options, faces, &mut beside);
     if matches!(&first, Err(e) if e.is_cancelled()) || !options.offset.extend_convex_edges {
         return first;
     }
@@ -6260,7 +6261,7 @@ pub fn shell_brep_simple_reporting(
     if !kernel.touching_wall_rules() {
         let kept = super::second_try::within_its_work(
             kernel,
-            super::part_wall::SECOND_TRY_POLLS,
+            super::part_wall::SECOND_TRY_POLLS + beside,
             |kernel| {
                 let Some(made) = shell_without_slivers(kernel, original, options, faces)? else {
                     return Ok(None);
@@ -6327,12 +6328,15 @@ fn none_unless_cancelled<T>(r: Result<T>) -> Result<Option<T>> {
 /// [`shell_brep_simple_reporting`]'s inward shell, and where its walls did not close, the one with
 /// the regions of its inset taken in the other two ways: those turned inside out kept as cavity,
 /// then the walls apart traced. Neither starts another second try, and both share one limit of
-/// work.
+/// work. Where they were called for and the shell stays refused, `beside` is what they can have
+/// spent of the count all second tries share: the next one has its own limit beside that, so that
+/// they take no shell from it.
 fn shell_tracing_regions(
     kernel: &mut Kernel,
     original: &Brep,
     options: ShellOptions,
     faces: &[FaceId],
+    beside: &mut u64,
 ) -> Result<SimpleShell> {
     let wall = -options.offset.distance;
     kernel.inside_out_regions.keep(false);
@@ -6375,7 +6379,11 @@ fn shell_tracing_regions(
     };
     match super::second_try::within_its_work(kernel, REGION_TRIES_POLLS, tries)? {
         Some(Some(made)) => Ok(made),
-        _ => Err(refused),
+        _ => {
+            let spent = kernel.second_tries.spent().unwrap_or(0);
+            *beside = spent.min(REGION_TRIES_POLLS);
+            Err(refused)
+        }
     }
 }
 
