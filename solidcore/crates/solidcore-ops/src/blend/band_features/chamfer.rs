@@ -18,6 +18,8 @@ use solidcore::topology::edge;
 use super::{point, round_bands, BandFeatureKind};
 use crate::blend::{side_sizes, Blend, ChamferSecond};
 use crate::body::Body;
+use crate::measure::{locate_points, Located};
+use crate::session::read_body;
 use crate::{Error, Order, PointClass, Result};
 
 /// The hole or boss of `body` beside its edge `edge` (an index in `order.edges`) that `made`,
@@ -119,7 +121,7 @@ pub(super) fn over<T>(
         }
         Ok(made)
     });
-    let lost = match (made, lost) {
+    let mut lost = match (made, lost) {
         (Ok(made), _) => return install(body, &plain, searched, made),
         (Err(Some(e)), _) => return Err(e),
         (Err(None), Some(lost)) => lost,
@@ -129,8 +131,13 @@ pub(super) fn over<T>(
     // here, so nothing it builds right is made another way
     if watched.probes.iter().any(|w| w.fills) {
         let (kept, kept_order) = fresh()?;
+        let mut closed_in = Vec::new();
         let made = noting_narrow_rims(|| {
             let made = with_features_kept_in_fills(|| normal(&kept, &kept_order)).map_err(Some)?;
+            closed_in = shut_in(copy, &kept, &watched).map_err(Some)?;
+            if closed_in.contains(&true) {
+                return Err(None);
+            }
             // what the chamfer covers it covers still: the kernel leaves the space over a pin
             // or a tube that stands lower than the fill empty
             let still = tops(&kept, &watched).map_err(Some)?;
@@ -153,6 +160,21 @@ pub(super) fn over<T>(
             )) => return Err(e),
             // the loss is the refusal, not why it could not be kept
             Err(_) => {}
+        }
+        // a blind hole whose run the other face closes has no way out: it is covered, and where
+        // nothing else is lost the chamfer is the one above
+        if closed_in.contains(&true) {
+            for (shut, closed_in) in shut.iter_mut().zip(closed_in) {
+                *shut |= closed_in;
+            }
+            match first_lost(&plain, &watched, &shut)? {
+                Some(other) => lost = other,
+                None => {
+                    let (covered, order) = fresh()?;
+                    let made = noting_narrow_rims(|| normal(&covered, &order))?;
+                    return install(body, &covered, searched, made);
+                }
+            }
         }
     }
     // (nor is its code that of a call the attempts above failed in)
@@ -388,6 +410,42 @@ fn watch(body: &Body, islands: Vec<BandIsland>) -> Result<Watch> {
         }
     }
     Ok(Watch { probes, tops, rims })
+}
+
+/// By island, whether `made` closes a hole of `body` in: it has a space more than `body`, and one of
+/// the hole's own probes lies in a space with no way out.
+///
+/// # Errors
+/// The kernel's, from reading either body.
+fn shut_in(body: &Body, made: &Body, watch: &Watch) -> Result<Vec<bool>> {
+    let mut shut = vec![false; watch.tops.len()];
+    let spaces = |body: &Body| {
+        read_body("blend_band_features", body, |_, b| {
+            Ok(b.regions().iter().count())
+        })
+    };
+    if spaces(made)? <= spaces(body)? {
+        return Ok(shut);
+    }
+    let holes: Vec<&Watched> = watch
+        .probes
+        .iter()
+        .filter(|w| w.kind == BandFeatureKind::Hole && w.mouth.is_none() && !w.run)
+        .collect();
+    let at: Vec<[f64; 3]> = holes.iter().map(|w| point(&w.probe)).collect();
+    let inside = read_body("blend_band_features", made, |k, b| {
+        let outside = b.infinite_region();
+        let read = locate_points(k, b, &at).into_iter().map(move |at| {
+            matches!(at, Ok(Located::InRegion { region, material: Some(false) }) if Some(region) != outside)
+        });
+        Ok(read.collect::<Vec<bool>>())
+    })?;
+    for (hole, inside) in holes.iter().zip(inside) {
+        if let Some(shut) = shut.get_mut(hole.island) {
+            *shut |= inside;
+        }
+    }
+    Ok(shut)
 }
 
 /// The sides on `made` of the points over each island's top ([`Watch::tops`]).
