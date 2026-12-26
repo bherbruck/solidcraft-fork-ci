@@ -167,14 +167,12 @@ pub(super) fn over<T>(
             for (shut, closed_in) in shut.iter_mut().zip(closed_in) {
                 *shut |= closed_in;
             }
-            match first_lost(&plain, &watched, &shut)? {
-                Some(other) => lost = other,
-                None => {
-                    let (covered, order) = fresh()?;
-                    let made = noting_narrow_rims(|| normal(&covered, &order))?;
-                    return install(body, &covered, searched, made);
-                }
-            }
+            let Some(other) = first_lost(&plain, &watched, &shut)? else {
+                let (covered, order) = fresh()?;
+                let made = noting_narrow_rims(|| normal(&covered, &order))?;
+                return install(body, &covered, searched, made);
+            };
+            lost = other;
         }
     }
     // (nor is its code that of a call the attempts above failed in)
@@ -438,8 +436,8 @@ fn shut_in(body: &Body, made: &Body, watch: &Watch) -> Result<Vec<bool>> {
         let read = locate_points(k, b, &at).into_iter().map(move |at| {
             matches!(at, Ok(Located::InRegion { region, material: Some(false) }) if Some(region) != outside)
         });
-        Ok(read.collect::<Vec<bool>>())
-    })?;
+        Ok(Ok::<_, Error>(read.collect::<Vec<bool>>()))
+    })??;
     for (hole, inside) in holes.iter().zip(inside) {
         if let Some(shut) = shut.get_mut(hole.island) {
             *shut |= inside;
