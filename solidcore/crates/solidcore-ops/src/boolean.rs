@@ -315,6 +315,8 @@ pub fn refuting_point(
                     continue;
                 }
             }
+            eprintln!("REFUTES {point:?} known {known:?} found {found:?} a {of_a:?} b {of_b:?} reach {reach} walls {:?}", result.map(|r| [1.0, 0.5, 0.25, 0.1, 0.01].map(|f| has_wall_within(r, *point, 0.02 * f).ok())));
+            if reach > 0.0 { continue; }
             return Ok(Some(*point));
         }
     }
