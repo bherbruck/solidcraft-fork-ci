@@ -196,6 +196,26 @@ fn a_loft_whose_walls_cross_by_a_hair_builds() {
     run(&mut s, "solid.fillet", json!({"edges": [[0, 10.425, 12.115]], "radius": 0.5}));
 }
 
+/// Three seven-sided sections, corners typed to two decimals, whose short side (0.22, 0.02 and 6
+/// long) is turned round by up to 0.054 mm near x = 10. The walls next to it change places by only
+/// 0.007 mm there, and that is what counts: it builds, as in 0.72.0. The volume, 91 545.1 mm³, is
+/// the integral of the area between the corners' own curves.
+#[test]
+fn a_loft_whose_short_side_turns_further_than_its_walls_cross_builds() {
+    let mut s = Session::default();
+    let ends = [(0.0, [24.95, -0.1], [25.03, 0.1]), (15.750696, [24.98, -0.01], [24.99, 0.01]), (58.96575, [23.91, -2.8], [26.06, 2.8])];
+    for (i, (x, a, b)) in ends.into_iter().enumerate() {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [x, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": format!("S{i}")}));
+        let rest = [[9.09, 21.65], [-9.39, 21.65], [-24.99, 0.0], [-9.72, -21.65], [14.34, -21.65]];
+        run(&mut s, "sketch.line", json!({"points": [a, b, rest[0], rest[1], rest[2], rest[3], rest[4], a]}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}], "body_name": "Bar"}));
+    let bar = run(&mut s, "inspect.measure", json!({"bodies": ["Bar"]}))["bodies"][0].clone();
+    assert_eq!(bar["closed"], json!(true), "{bar}");
+    assert!((bar["volume_mm3"].as_f64().unwrap() - 91_545.1).abs() < 0.5, "{bar}");
+}
+
 /// A slot 16 deep in a plate, its sides along each other and 2.1, 0.1, 0.06 and 10.2 apart at the
 /// four sections, corners typed to two decimals. On the way through these widths the slot turns
 /// inside out, by 0.39 mm at most. Its sides cross only for a moment as they change places, by a
@@ -340,6 +360,93 @@ fn a_loft_of_a_groove_typed_as_rounded_numbers_saved_by_0_69_0_says_so_on_open()
         .map(|name| run(&mut opened, "inspect.measure", json!({"bodies": [name]}))["bodies"][0]["volume_mm3"].as_f64().unwrap())
         .collect();
     assert!(matches!(volumes.as_slice(), [only] if (only - 93_562.5).abs() < 0.5), "the saved body is shown: {volumes:?}");
+}
+
+/// `loft-groove-floor-typed-0.71.0.sc` was saved by the SolidCraft 0.71.0 release CLI: the turned
+/// plate above with the corners of its three sketches typed to two decimals, so that the groove's
+/// floor turns a little from section to section. Its walls cross as they do there.
+#[test]
+fn a_loft_of_typed_corners_whose_flat_floor_turns_round_saved_by_0_71_0_says_so_on_open() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-groove-floor-typed-0.71.0.sc");
+    let mut opened = crate::session();
+    opened.open_stale = Some(Box::new(|_| panic!("nothing view-only is shown")));
+    run(&mut opened, "doc.open", json!({"path": path}));
+    let said = opened.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently") && said.contains("The body as it was saved is kept"), "{said}");
+    assert!(opened.model.results.iter().filter_map(|r| r.error.as_deref()).any(|e| e.contains("loft walls cross")));
+    let volume = run(&mut opened, "inspect.measure", json!({"bodies": ["A"]}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    assert!((volume - 101_624.22).abs() < 0.1, "the saved body is shown: {volume}");
+}
+
+/// `loft-groove-round-a-bend-0.72.0.sc` was saved by the SolidCraft 0.72.0 release CLI: a block 40
+/// by 20 with an upright groove 10 deep, lofted through three sections round a bend of 90 degrees,
+/// the groove 30, 1 and 1 wide. The groove's sides pass through each other by up to 0.55 mm (#40787).
+/// The saved volume is that between the curves through the corners, 68 277.5 summed by hand.
+/// `loft-groove-round-a-bend-0.73.0.sc` is the same loft saved by the 0.73.0 release CLI.
+#[test]
+fn a_loft_round_a_bend_whose_groove_crosses_itself_saved_by_0_72_0_and_0_73_0_says_so_on_open() {
+    for release in ["0.72.0", "0.73.0"] {
+        let file = format!("src/tests/fixtures/loft-groove-round-a-bend-{release}.sc");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        let mut opened = crate::session();
+        opened.open_stale = Some(Box::new(|_| panic!("nothing view-only is shown")));
+        run(&mut opened, "doc.open", json!({"path": path}));
+        let said = opened.settle_recheck(true).join(" ");
+        assert!(said.contains("came out differently") && said.contains("The body as it was saved is kept"), "{release}: {said}");
+        assert!(opened.model.results.iter().filter_map(|r| r.error.as_deref()).any(|e| e.contains("loft walls cross")), "{release}");
+        let volume = run(&mut opened, "inspect.measure", json!({"bodies": ["Loft"]}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        assert!((volume - 68_277.5).abs() < 0.5, "{release}: the saved body is shown: {volume}");
+    }
+}
+
+/// A loft through `sections` in upright planes round the z axis: the angle of each plane, and its
+/// corners by their distance from (`radius`, 0) and their height.
+fn loft_round_a_bend<const N: usize>(radius: f64, sections: &[(f64, [[f64; 2]; N])]) -> Result<f64, String> {
+    let mut s = crate::session();
+    for (i, (angle, corners)) in sections.iter().enumerate() {
+        let (sin, cos) = angle.det_sin_cos();
+        let plane = json!({"origin": [radius * cos, radius * sin, 0], "x_dir": [cos, sin, 0], "y_dir": [0, 0, 1]});
+        run(&mut s, "sketch.create", json!({"name": format!("S{i}"), "plane": plane}));
+        let closed: Vec<_> = corners.iter().chain(corners.first()).collect();
+        run(&mut s, "sketch.line", json!({"points": closed}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    let picked: Vec<_> = (0..sections.len()).map(|i| json!({"sketch": format!("S{i}")})).collect();
+    s.execute("solid.loft", &json!({"sections": picked, "body_name": "Loft"})).map_err(|e| e.to_string())?;
+    let measured = run(&mut s, "inspect.measure", json!({"bodies": ["Loft"]}));
+    Ok(measured["bodies"][0]["volume_mm3"].as_f64().unwrap())
+}
+
+/// Two lofts round a bend with a short side that turns round between the sections, so that the long
+/// sides beside it pass through each other. In the first by no more than 0.0055 mm, which nobody
+/// sees: it builds with the volume it has in SolidCraft 0.72.0, 123 504.76. In the second the short
+/// side is 6 mm long and turns right round, and the long sides pass each other by over 0.3 mm: it is
+/// refused (#40787). Both depths were measured on 0.72.0's own walls, apart from the kernel's check.
+#[test]
+fn a_loft_round_a_bend_is_refused_only_where_its_walls_cross_enough_to_see() {
+    let thin = |a, b| [a, b, [2.75, 25.0], [-24.6, 0.0], [-5.98, -25.0]];
+    let volume = loft_round_a_bend(
+        45.0,
+        &[
+            (0.0, thin([21.83, 0.26], [27.46, -0.26])),
+            (1.0816293256275138, thin([24.7, -0.01], [24.59, 0.01])),
+            (1.3892066611417875, thin([24.88, -0.02], [24.4, 0.02])),
+            (2.2469505842808752, thin([24.63, 0.0], [24.65, 0.0])),
+        ],
+    )
+    .expect("a crossing of 0.0055 mm is kept");
+    assert!((volume - 123_504.76).abs() < 0.1, "{volume}");
+    let turned = |a, b| [a, b, [11.027, 23.776], [-19.119, 14.695], [-19.521, -14.695], [4.015, -23.776]];
+    let refused = loft_round_a_bend(
+        90.0,
+        &[
+            (0.0, turned([26.383, -2.55], [23.223, 2.55])),
+            (1.6147435231707457, turned([24.797, 0.009], [24.808, -0.009])),
+            (2.809573757939824, turned([23.223, 2.55], [26.383, -2.55])),
+        ],
+    )
+    .expect_err("the long sides pass through each other");
+    assert!(refused.contains("loft walls cross"), "{refused}");
 }
 
 /// `loft-shifted-sections-0.69.0.sc` was saved by the SolidCraft 0.69.0 release CLI: the

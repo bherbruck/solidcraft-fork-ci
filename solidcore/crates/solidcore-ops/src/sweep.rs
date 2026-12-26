@@ -5304,6 +5304,62 @@ mod tests {
         assert!(loft(&valid, 2, true).is_ok());
     }
 
+    /// The skin of matched sections joins each corner to the one given in the same place, also
+    /// where the step between the sections, (0, 40, 6), leaves the first plane upwards and comes
+    /// to the second, tilted 40 degrees, from below its normal. The skin of unmatched sections
+    /// turns the second loop round there. (A loft of these sections is refused, as its walls
+    /// cross; the skin is not.)
+    #[test]
+    fn a_matched_skin_keeps_a_start_the_unmatched_one_turns_round() {
+        // the cosine and the sine of 40 degrees
+        let (c, s) = (0.766_044_443_118_978, 0.642_787_609_686_539_3);
+        let tilted = |x: f64, y: f64| [x, y * c + 40.0, y * s + 6.0];
+        let corners = [
+            [10.0, -10.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [-10.0, 10.0, 0.0],
+            [-10.0, -10.0, 0.0],
+        ];
+        let given = [
+            tilted(8.0, 8.0),
+            tilted(-8.0, 8.0),
+            tilted(-8.0, -8.0),
+            tilted(8.0, -8.0),
+        ];
+        let all: Vec<Curve> = [corners, given]
+            .iter()
+            .flat_map(|loop_| (0..4).map(|i| (loop_[i], loop_[(i + 1) % 4])))
+            .map(|(start, end)| Curve::Line { start, end })
+            .collect();
+        let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-6);
+        // how many of the four corners an edge joins to their partner
+        let joined = |starts: SkinStarts| {
+            let skin = making("loft", |k| {
+                let made = parsed!(parse(k, &all));
+                let free = [SkinEnd::Free; 2];
+                let refs = made.refs();
+                match create_skin_primitive_with_ends(k, &[4, 4], &refs, 1, true, free, starts) {
+                    Ok(r) => finish_closed(k, r.brep, Expect::SOLID),
+                    Err(e) => Ok(Err(status(e))),
+                }
+            })
+            .expect("the skin builds");
+            let (record, _) = skin.to_record().unwrap();
+            let pairs = corners.into_iter().zip(given);
+            pairs
+                .filter(|&(from, to)| {
+                    record.edges.iter().any(|e| {
+                        let [a, b] = e.vertices.map(|j| record.vertices[j as usize].point);
+                        (near(a, from) && near(b, to)) || (near(a, to) && near(b, from))
+                    })
+                })
+                .count()
+        };
+        assert_eq!(joined(matched(false)), 4);
+        // a loop of four that runs the other way round meets two of its partners at most
+        assert_eq!(joined(SkinStarts::default()), 2);
+    }
+
     /// The closed outline through `corners` at `x`.
     fn outline(x: f64, corners: &[[f64; 2]]) -> Vec<Curve> {
         let next = corners.iter().cycle().skip(1);
@@ -5535,6 +5591,71 @@ mod tests {
         }
     }
 
+    /// The block 40 by 20 with a groove 10 deep, its floor as wide as `widths` say at the sections
+    /// at 0, 45 and 90 degrees round an axis 60 from its middle, and its mouth wider by `spread` on
+    /// either side.
+    fn grooved_round_a_bend(widths: [f64; 3], spread: f64) -> Vec<Vec<Curve>> {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        [[1.0, 0.0], [half, half], [0.0, 1.0]]
+            .into_iter()
+            .zip(widths)
+            .map(|([cos, sin], w)| {
+                let corners = [
+                    [40.0, 0.0],
+                    [80.0, 0.0],
+                    [80.0, 20.0],
+                    [60.0 + w / 2.0 + spread, 20.0],
+                    [60.0 + w / 2.0, 10.0],
+                    [60.0 - w / 2.0, 10.0],
+                    [60.0 - w / 2.0 - spread, 20.0],
+                    [40.0, 20.0],
+                ]
+                .map(|[out, up]| [out * cos, out * sin, up]);
+                let next = corners.into_iter().cycle().skip(1);
+                corners
+                    .into_iter()
+                    .zip(next)
+                    .map(|(start, end)| Curve::Line { start, end })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Round a bend the groove's sides cross at different places along the loft, so no station
+    /// shows it (tangency-labs/solidcraft#40787): with a groove 30, 1 and 1 wide each goes through
+    /// the other by up to 0.55 mm. With 30, 2 and 1 they stay apart, though in a straight line they
+    /// would not. The volumes of the open ones are those of the bodies between the curves through
+    /// the corners (each the quadratic through its three points), summed by hand: 67 711.4 and
+    /// 70 086.7 mm³ to within a hundred-thousandth.
+    #[test]
+    fn a_groove_whose_sides_cross_round_a_bend_is_refused_and_an_open_one_builds() {
+        let message = loft(&grooved_round_a_bend([30.0, 1.0, 1.0], 0.0), 2, true)
+            .expect_err("the groove's sides cross")
+            .to_string();
+        assert!(message.contains("walls cross"), "{message}");
+        for (widths, volume) in [([30.0, 2.0, 1.0], 67_711.4), ([10.0, 2.0, 8.0], 70_086.7)] {
+            let body =
+                loft(&grooved_round_a_bend(widths, 0.0), 2, true).expect("the sides stay apart");
+            let got = body.volume(1.0e-3).expect("volume");
+            assert!((got - volume).abs() < 1.0, "{widths:?}: {got} for {volume}");
+        }
+    }
+
+    /// The sides of a V-groove spread from its floor, so round a bend they can cross only close to
+    /// it: with a floor 20, 1 and 1 wide by 0.035 mm. With 20, 2 and 1 they stay apart, and the
+    /// volume is 64 881.4 mm³, summed by hand as above.
+    #[test]
+    fn a_v_groove_whose_sides_cross_beside_its_floor_round_a_bend_is_refused() {
+        let message = loft(&grooved_round_a_bend([20.0, 1.0, 1.0], 5.0), 2, true)
+            .expect_err("the groove's sides cross")
+            .to_string();
+        assert!(message.contains("walls cross"), "{message}");
+        let open = loft(&grooved_round_a_bend([20.0, 2.0, 1.0], 5.0), 2, true)
+            .expect("the sides stay apart");
+        let got = open.volume(1.0e-3).expect("volume");
+        assert!((got - 64_881.4).abs() < 1.0, "{got}");
+    }
+
     /// The plate 60 by 30 with a V-groove 15 deep and 30 wide at its mouth, its flat floor `floor`
     /// wide at each of the sections at z = 0, 30 and 60, turned by `degrees` in its sketches, every
     /// corner then rounded to `decimals` places, as a person types it.
@@ -5620,6 +5741,83 @@ mod tests {
                 .expect("the sides stay apart");
             let got = body.volume(1.0e-3).expect("volume");
             assert!((got - 92_969.0).abs() < 30.0, "{degrees}: {got}");
+        }
+    }
+
+    /// `section`, of lines, with every coordinate typed to the nearest `1 / scale`.
+    fn typed(mut section: Vec<Curve>, scale: f64) -> Vec<Curve> {
+        for curve in &mut section {
+            if let Curve::Line { start, end } = curve {
+                for c in start.iter_mut().chain(end) {
+                    *c = (*c * scale).round() / scale;
+                }
+            }
+        }
+        section
+    }
+
+    /// The groove of the test above turned 17 and 33 degrees, its corners typed as rounded numbers.
+    /// Its floor then turns a little from section to section (0.5 wide and typed to 0.01, by up to
+    /// 0.014 / 0.5, over a degree), and its sides cross as before, by 0.69, far more than any
+    /// rounding here.
+    ///
+    /// The open one, 10, 5 and 5 wide, still builds. With the middle section at parameter 1/2 its
+    /// width has the mean (10 + 4 * 5 + 5) / 6 = 35/6, and the groove, 10 wider at its mouth and 15
+    /// deep, the mean section 15 (35/6 + 5) = 162.5, so V = 60 (60 * 30 - 162.5) = 98250. The
+    /// middle section really lies at the mean share of the corners' ways, 30.104 of 60.104 for the
+    /// at most half of them that move 2.5 aside and 30 of 60 for the rest: at most 0.0005 off 1/2,
+    /// which moves V by less than 1. A corner typed to 10^-n moves by at most 0.71 * 10^-n, and the
+    /// curve through the sections carries at most 5/4 of that; along an outline of less than 210
+    /// that is less than 60 * 210 * 0.71 * 5/4 * 10^-n, or 11200 * 10^-n.
+    #[test]
+    fn a_turned_groove_with_corners_typed_to_a_few_decimals_is_judged_alike() {
+        let groove = |width: f64, degrees: f64, scale: f64| -> Vec<Vec<Curve>> {
+            [(0.0, 10.0), (30.0, width), (60.0, width)]
+                .into_iter()
+                .map(|(x, w)| typed(turned(grooved(x, w, 15.0, 0.0), degrees), scale))
+                .collect()
+        };
+        for degrees in [17.0, 33.0] {
+            for scale in [1.0e2, 1.0e3, 1.0e4, 1.0e6, 1.0e8] {
+                let message = loft(&groove(0.5, degrees, scale), 2, true)
+                    .expect_err("the groove's sides cross")
+                    .to_string();
+                assert!(
+                    message.contains("walls cross"),
+                    "{degrees} {scale}: {message}"
+                );
+                let body = loft(&groove(5.0, degrees, scale), 2, true).expect("an open groove");
+                let got = body.volume(1.0e-3).expect("volume");
+                let within = 1.0 + 11_200.0 / scale;
+                assert!((got - 98_250.0).abs() < within, "{degrees} {scale}: {got}");
+            }
+        }
+    }
+
+    /// The step whose edge turns round with its walls leaving to opposite sides never crosses,
+    /// typed to a few decimals either: 6104 mm³ as in its own test, within the rounding of its
+    /// corners (an outline of 40, as reckoned above: 60 * 40 * 0.71 * 5/4 * 10^-n).
+    #[test]
+    fn a_turned_step_with_corners_typed_to_a_few_decimals_builds() {
+        for scale in [1.0e2, 1.0e3, 1.0e4, 1.0e6] {
+            let sections: Vec<Vec<Curve>> = [(0.0, 8.0, 5.0), (30.0, 12.0, 7.0), (60.0, 8.0, 5.0)]
+                .into_iter()
+                .map(|(x, w, h)| {
+                    let corners = [
+                        [0.0, 0.0],
+                        [10.0, 0.0],
+                        [10.0, h],
+                        [w, h],
+                        [w, 10.0],
+                        [0.0, 10.0],
+                    ];
+                    typed(turned(outline(x, &corners), 17.0), scale)
+                })
+                .collect();
+            let body = loft(&sections, 2, true).expect("a step never crosses itself");
+            let got = body.volume(1.0e-3).expect("volume");
+            let within = 0.01 + 2_130.0 / scale;
+            assert!((got - 6104.0).abs() < within, "{scale}: {got}");
         }
     }
 
