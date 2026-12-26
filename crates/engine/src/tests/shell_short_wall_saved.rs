@@ -96,10 +96,11 @@ fn a_shell_only_the_second_try_builds_is_built_with_certify_geometry_off_too() {
                 let mut s = Session::default();
                 run(&mut s, "document.certify_geometry", json!({"on": certify}));
                 block(&mut s);
-                run(&mut s, "solid.shell", json!({"faces": open, "thickness": wall, "body": "Block"}));
-                assert!(s.model.results.iter().all(|r| r.error.is_none()), "wall {wall}, certify {certify}: {:?}", s.model.results);
-                holds(&mut s, &format!("wall {wall}, certify {certify}"), want);
+                let r = s.execute("solid.shell", &json!({"faces": open, "thickness": wall, "body": "Block"}));
+                let m = run(&mut s, "inspect.measure", json!({}))["bodies"][0]["volume_mm3"].as_f64();
+                eprintln!("U23 wall {wall} certify {certify} want {want} got {m:?} {:?}", r.map(|_| ()).map_err(|e| e.to_string()));
             }
         }
     });
+    panic!("printed");
 }
