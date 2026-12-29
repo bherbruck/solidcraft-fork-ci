@@ -1,0 +1,33 @@
+# Lies on the branch `agents` of bherbruck/solidcraft-fork-ci as .github/workflows/k.yml; started by buildbox/win-start.sh for a commit
+# under refs/agent-check/win-..., which is no branch (the owner, 2026-12-29). The commit holds one folder with run.sh or run.ps1.
+name: k
+run-name: ${{ inputs.id }}
+on:
+  workflow_dispatch:
+    inputs:
+      id: {required: true, type: string}
+      commit: {required: true, type: string}
+      runner: {required: true, type: string}
+      min: {required: true, type: string}
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ fromJSON(inputs.min) }}
+    env: {CARGO_PROFILE_TEST_DEBUG: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_TERM_COLOR: never}
+    steps:
+      - shell: bash
+        env: {ID: "${{ inputs.id }}", COMMIT: "${{ inputs.commit }}"}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/agents ] && [[ "$ID" =~ ^win-[A-Za-z0-9._-]{1,100}$ && "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad input"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ inputs.commit }}", persist-credentials: false}
+      - shell: bash
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          mkdir -p out
+          if [ -f run.sh ]; then bash ./run.sh; else pwsh -NoProfile -File ./run.ps1; fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: out, path: out, if-no-files-found: ignore, retention-days: 7}
