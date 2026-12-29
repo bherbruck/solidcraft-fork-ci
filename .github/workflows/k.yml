@@ -23,7 +23,8 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/agents ] && [[ "$ID" =~ ^win-[A-Za-z0-9._-]{1,100}$ && "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad input"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "${{ inputs.commit }}", persist-credentials: false}
-      - shell: bash
+      - name: yours
+        shell: bash
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           mkdir -p out
