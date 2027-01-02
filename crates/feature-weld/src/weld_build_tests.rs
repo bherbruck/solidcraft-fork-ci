@@ -11238,6 +11238,131 @@ fn crossing_fillets_stop_at_the_webs_and_merge_in_each_corner() {
     assert!(apart.len() >= 6, "merge crossing off: the beads stay apart ({})", apart.len());
 }
 
+/// Two blocks 20 by 20 mm, 4 mm apart, each welded all round with a fillet a = 2.5 mm flat, all eight edges in one weld.
+/// The two beads in the gap are z = 2.5 * sqrt(2) = 3.536 mm wide each, so they run into each other along it, with no end of
+/// the one on the other. With Merge crossing off each block keeps a bead of its own, the same one as welded alone, and what
+/// they share is in both. With it on they are one, with the shared metal in it once.
+#[test]
+fn beads_side_by_side_across_a_narrow_gap_stay_apart_with_merge_crossing_off() {
+    let plate = block([-50.0, -50.0, -10.0], [90.0, 70.0, 0.0]);
+    let (left, right) = (block([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]), block([24.0, 0.0, 0.0], [44.0, 20.0, 20.0]));
+    let parts = [("plate", &plate), ("left", &left), ("right", &right)];
+    let round = |name: &str, body: &Body, x: f64| -> Vec<WeldPick> {
+        [[x + 9.0, 0.0, 0.0], [x + 20.0, 9.0, 0.0], [x + 9.0, 20.0, 0.0], [x, 9.0, 0.0]]
+            .map(|q| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q))
+            .to_vec()
+    };
+    let (of_left, of_right) = (round("left", &left, 0.0), round("right", &right, 24.0));
+    let volumes = |picks: Vec<WeldPick>, merge: bool, corners: &str| -> Vec<f64> {
+        let s = saved("fillet", &[("a", 2.5)], vec![("line", picks)], |s| {
+            (s.face, s.corners, s.merge_crossing) = ("flat".into(), corners.into(), merge);
+        });
+        built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect()
+    };
+    for corners in ["mitred", "wrapped"] {
+        let alone = volumes(of_left.clone(), false, corners);
+        assert_eq!(alone.len(), 1, "{corners}: one bead round one block");
+        // the picks of both blocks in turn: their order says nothing
+        let both: Vec<WeldPick> = of_left.iter().zip(&of_right).flat_map(|(l, r)| [r.clone(), l.clone()]).collect();
+        let apart = volumes(both.clone(), false, corners);
+        assert_eq!(apart.len(), 2, "{corners}: {apart:?}");
+        assert!(apart.iter().all(|v| (v - alone[0]).abs() < 1e-6 * alone[0]), "{corners}: {apart:?}, alone {alone:?}");
+        let merged = volumes(both, true, corners);
+        assert_eq!(merged.len(), 1, "{corners}: {merged:?}");
+        // the sections share a triangle 2 h wide and h = z - 2 high, h^2, along the 20 mm between the blocks' corners. Past
+        // each end two mitred beads go on sharing it for 2 mm, then h^2 - w^2 at w more: 2 h^2 + 2 h^3 / 3. Two wrapped
+        // ones are rounded off there and share less.
+        let h = 2.5 * std::f64::consts::SQRT_2 - 2.0;
+        let (along, past) = (20.0 * h * h, 4.0 * h * h + 4.0 * h.powi(3) / 3.0);
+        let once = 2.0 * alone[0] - merged[0];
+        let right = if corners == "mitred" { (once - along - past).abs() < 0.01 } else { once > along && once < along + past };
+        assert!(right, "{corners}: {once} mm3 shared, by hand {along} and {past}");
+    }
+}
+
+/// Two ribs 160 by 8 mm halved into each other on a plate, one foot edge of each in one weld, a = 3 mm flat: each rib cuts the
+/// bead along the other in two, 76 mm long each, so 684 mm^3. With Merge crossing off all four are bodies of their own, none of
+/// them one body of two loose pieces.
+#[test]
+fn a_bead_that_a_crossing_rib_cuts_in_two_is_two_bodies_with_merge_crossing_off() {
+    let plate = block([-100.0, -100.0, -10.0], [100.0, 100.0, 0.0]);
+    let low = without(&block([-80.0, -4.0, 0.0], [80.0, 4.0, 50.0]), &block([-4.0, -4.0, 25.0], [4.0, 4.0, 50.0]));
+    let high = without(&block([-4.0, -80.0, 0.0], [4.0, 80.0, 50.0]), &block([-4.0, -4.0, 0.0], [4.0, 4.0, 25.0]));
+    let parts = [("plate", &plate), ("low", &low), ("high", &high)];
+    let foot = |name: &str, body: &Body, q: [f64; 3]| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let (of_low, of_high) = (foot("low", &low, [40.0, 4.0, 0.0]), foot("high", &high, [4.0, 40.0, 0.0]));
+    for picks in [vec![of_low.clone(), of_high.clone()], vec![of_high, of_low]] {
+        let s = saved("fillet", &[("a", 3.0)], vec![("line", picks)], |s| {
+            (s.face, s.merge_crossing) = ("flat".into(), false);
+        });
+        let beads = built(&s, &parts);
+        let pieces: Vec<(usize, f64)> = beads.iter().map(|b| (b.lumps().unwrap().len(), b.volume_at(1e-9).unwrap())).collect();
+        assert!(pieces.len() == 4 && pieces.iter().all(|(n, v)| *n == 1 && (v - 9.0 * 76.0).abs() < 1e-6), "{pieces:?}");
+    }
+}
+
+/// The blocks of the test before, 4 and 1 mm apart, with a leg longer than the gap: each block's bead runs to the other one's wall,
+/// which cuts it off, and an end of a bead on the one touches a bead on the other. With Merge crossing off each keeps the
+/// bead it has welded alone; three blocks in a row too, twelve joints.
+#[test]
+fn beads_across_a_gap_narrower_than_their_leg_stay_apart_with_merge_crossing_off() {
+    let plate = block([-50.0, -50.0, -10.0], [130.0, 70.0, 0.0]);
+    for (gap, count, face, corners) in [(4.0, 2, "concave", "mitred"), (1.0, 2, "flat", "wrapped"), (4.0, 3, "flat", "mitred")] {
+        let starts: Vec<f64> = (0..count).map(|k| (20.0 + gap) * f64::from(k)).collect();
+        let blocks: Vec<Body> = starts.iter().map(|&x| block([x, 0.0, 0.0], [x + 20.0, 20.0, 20.0])).collect();
+        let names = ["first", "second", "third"];
+        let mut parts = vec![("plate", &plate)];
+        parts.extend(names.into_iter().zip(&blocks));
+        let round = |k: usize| -> Vec<WeldPick> {
+            let (body, x) = (&blocks[k], starts[k]);
+            [[x + 9.0, 0.0, 0.0], [x + 20.0, 9.0, 0.0], [x + 9.0, 20.0, 0.0], [x, 9.0, 0.0]]
+                .map(|q| edge_pick(names[k], body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q))
+                .to_vec()
+        };
+        let volumes = |picks: Vec<WeldPick>| -> Vec<f64> {
+            let s = saved("fillet", &[("a", 2.96)], vec![("line", picks)], |s| {
+                (s.face, s.corners, s.merge_crossing) = (face.into(), corners.into(), false);
+            });
+            let mut all: Vec<f64> = built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect();
+            all.sort_by(f64::total_cmp);
+            all
+        };
+        let mut alone: Vec<f64> = (0..blocks.len()).flat_map(|k| volumes(round(k))).collect();
+        alone.sort_by(f64::total_cmp);
+        let apart = volumes((0..blocks.len()).rev().flat_map(round).collect());
+        let same = apart.len() == alone.len() && apart.iter().zip(&alone).all(|(a, b)| (a - b).abs() < 1e-6 * b);
+        assert!(same, "{gap} mm apart, {face}, {corners}: {apart:?}, alone {alone:?}");
+    }
+}
+
+/// Two blocks 4 mm apart, a raised a = 4.64 mm fillet on three edges of each, of the one's along the gap only the left
+/// block's. The straight beads of the two only touch: only run on round its mitred corners does the left ring cross the
+/// right one. With Merge crossing off each still is the bead it is alone.
+#[test]
+fn beads_that_cross_only_at_a_mitred_corner_stay_apart_with_merge_crossing_off() {
+    let plate = block([-120.0, -80.0, -10.0], [60.0, 90.0, 0.0]);
+    let (left, right) = (block([-60.0, 0.0, 0.0], [-40.0, 20.0, 25.0]), block([-36.0, 0.0, 0.0], [9.0, 35.0, 25.0]));
+    let parts = [("plate", &plate), ("left", &left), ("right", &right)];
+    let pick = |name: &str, body: &Body, q: [f64; 3]| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let of_left = [[-40.0, 9.0, 0.0], [-60.0, 9.0, 0.0], [-52.0, 0.0, 0.0]].map(|q| pick("left", &left, q));
+    let of_right = [[-19.0, 35.0, 0.0], [-19.0, 0.0, 0.0], [9.0, 15.0, 0.0]].map(|q| pick("right", &right, q));
+    let laid = |picks: Vec<WeldPick>, merge: bool| -> Vec<f64> {
+        let s = saved("fillet", &[("a", 4.64)], vec![("line", picks)], |s| {
+            (s.face, s.corners, s.merge_crossing) = ("convex".into(), "mitred".into(), merge);
+        });
+        let mut all: Vec<f64> = built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect();
+        all.sort_by(f64::total_cmp);
+        all
+    };
+    let alone = [laid(of_left.to_vec(), false), laid(of_right.to_vec(), false)].concat();
+    let both = [of_right, of_left].concat();
+    let apart = laid(both.clone(), false);
+    let same = apart.len() == 2 && alone.len() == 2 && apart.iter().zip(&alone).all(|(a, b)| (a - b).abs() < 1e-6 * b);
+    assert!(same, "{apart:?}, alone {alone:?}");
+    let merged = laid(both, true);
+    assert!(merged.len() == 1 && merged[0] < alone.iter().sum::<f64>() - 30.0, "{merged:?}, alone {alone:?}");
+}
+
 /// Passes of one bead are not joined, whatever they share; a bead that crosses them is one with every pass it
 /// runs through and only those, whether it is laid in passes itself or not. Bead A: three passes 10 high along x (100),
 /// y 0 to 10, 9 to 20 (1 mm in the first) and 20 to 30. Across it, x 40 to 50, a bead from y -20 to 15: 35 long, 25 of it
@@ -12555,6 +12680,134 @@ fn ribs_crossing_in_slots_are_welded_on_every_foot_edge_w349() {
         assert!((v - 5370.18).abs() < 0.5, "{y}: {v}, {:?}", got.notices);
         let lost = |n: &WeldNotice| matches!(n, WeldNotice::PicksSkipped { .. } | WeldNotice::SizeReduced { .. });
         assert!(!got.notices.iter().any(lost), "{y}: {:?}", got.notices);
+    }
+}
+
+/// #46272: the ribs above at other widths `w` and throats `a`, the four foot edges picked in other orders: eight
+/// runs of 80 - w / 2, each of the four corners sharing the leg cubed over three, so
+/// 8 a a (80 - w / 2) - 4 (a sqrt 2)^3 / 3. By the order most of the metal was lost (640 of 2433.83), or a bead
+/// ran on through the other rib (5493.09 for 5370.18).
+#[test]
+fn ribs_crossing_in_slots_hold_the_same_weld_whatever_the_order_of_their_edges() {
+    let cut = |a: &Body, b: &Body| solidcraft_kernel::boolean(a, b, BoolOp::Cut).unwrap().unwrap();
+    let base = block([-100.0, -100.0, 0.0], [100.0, 100.0, 10.0]);
+    for (w, a, want) in [(8.0, 3.0, 5370.18), (6.0, 2.0, 2433.83), (12.0, 2.5, 3641.07)] {
+        let h = w / 2.0;
+        let x = cut(&block([-80.0, -h, 10.0], [80.0, h, 60.0]), &block([-h, -h, 35.0], [h, h, 60.0]));
+        let z = cut(&block([-h, -80.0, 10.0], [h, 80.0, 60.0]), &block([-h, -h, 10.0], [h, h, 35.0]));
+        let foot = |name: &str, b: &Body, q: [f64; 3]| edge_pick(name, b.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+        let edges =
+            [foot("x", &x, [50.0, -h, 10.0]), foot("x", &x, [50.0, h, 10.0]), foot("z", &z, [-h, 50.0, 10.0]), foot("z", &z, [h, 50.0, 10.0])];
+        for order in [[0, 1, 2, 3], [0, 1, 3, 2], [2, 3, 0, 1], [3, 0, 2, 1]] {
+            let line = order.iter().map(|&i: &usize| edges[i].clone()).collect();
+            let s = saved("fillet", &[("a", a)], vec![("line", line)], |s| s.face = "flat".into());
+            let got = build_weld(&s, &[("base", &base), ("x", &x), ("z", &z)]).unwrap_or_else(|e| panic!("{w}, {order:?}: {e}"));
+            let v = volume_of(&got.bodies);
+            assert!((v - want).abs() < 0.5, "{w}, {order:?}: {v} for {want}, {:?}", got.notices);
+        }
+    }
+}
+
+/// #46272: the crossing ribs welded round their four outside ends too, in one a3 weld with the foot edges: beads that
+/// run into each other at the crossing and others joined at the ends' corners. The foot edges' 5370.18, 4 x 9 x 8
+/// across the ends, and at each of the eight outside corners the leg cubed over three where the beads are mitred
+/// (203.65 in all), a quarter cone, pi / 12 of it, where they are wrapped (159.95).
+#[test]
+fn ribs_crossing_in_slots_are_welded_round_their_ends_too() {
+    let cut = |a: &Body, b: &Body| solidcraft_kernel::boolean(a, b, BoolOp::Cut).unwrap().unwrap();
+    let base = block([-100.0, -100.0, 0.0], [100.0, 100.0, 10.0]);
+    let x = cut(&block([-80.0, -4.0, 10.0], [80.0, 4.0, 60.0]), &block([-4.0, -4.0, 35.0], [4.0, 4.0, 60.0]));
+    let z = cut(&block([-4.0, -80.0, 10.0], [4.0, 80.0, 60.0]), &block([-4.0, -4.0, 10.0], [4.0, 4.0, 35.0]));
+    let foot = |name: &str, b: &Body, q: [f64; 3]| edge_pick(name, b.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let [on_x, on_z] = [[[50.0, -4.0], [50.0, 4.0], [80.0, 0.0], [-80.0, 0.0]], [[-4.0, 50.0], [4.0, 50.0], [0.0, 80.0], [0.0, -80.0]]];
+    let edges: Vec<WeldPick> =
+        on_x.map(|[a, b]| foot("x", &x, [a, b, 10.0])).into_iter().chain(on_z.map(|[a, b]| foot("z", &z, [a, b, 10.0]))).collect();
+    for (corners, want) in [("mitred", 5861.82), ("wrapped", 5818.12)] {
+        for order in [[0, 1, 4, 5, 2, 3, 6, 7], [7, 1, 3, 0, 2, 4, 6, 5]] {
+            let line = order.iter().map(|&i: &usize| edges[i].clone()).collect();
+            let s = saved("fillet", &[("a", 3.0)], vec![("line", line)], |s| (s.face, s.corners) = ("flat".into(), corners.into()));
+            let got = build_weld(&s, &[("base", &base), ("x", &x), ("z", &z)]).unwrap_or_else(|e| panic!("{corners}, {order:?}: {e}"));
+            let v = volume_of(&got.bodies);
+            assert!((v - want).abs() < 0.5, "{corners}, {order:?}: {v} for {want}, {:?}", got.notices);
+        }
+    }
+}
+
+/// #46272: the crossing ribs again, rib z ending 3 past rib x, where the plate's edge starts to round by 6: the bead on
+/// that side of rib x reaches past the flat, its toe on the round, while the others stand on the flat and run into it.
+/// One weld on the four edges lays the metal of four welds, one on each edge.
+#[test]
+fn a_bead_carried_over_a_round_joins_beads_that_cross() {
+    let cut = |a: &Body, b: &Body| solidcraft_kernel::boolean(a, b, BoolOp::Cut).unwrap().unwrap();
+    let base = solidcraft_kernel::fillet(&block([-100.0, -100.0, 0.0], [100.0, 13.0, 10.0]), &[[0.0, 13.0, 10.0].into()], 6.0).unwrap();
+    let x = cut(&block([-80.0, -4.0, 10.0], [80.0, 4.0, 60.0]), &block([-4.0, -4.0, 35.0], [4.0, 4.0, 60.0]));
+    let z = cut(&block([-4.0, -80.0, 10.0], [4.0, 7.0, 60.0]), &block([-4.0, -4.0, 10.0], [4.0, 4.0, 35.0]));
+    let foot = |name: &str, b: &Body, q: [f64; 3]| edge_pick(name, b.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let edges =
+        [foot("x", &x, [50.0, -4.0, 10.0]), foot("x", &x, [50.0, 4.0, 10.0]), foot("z", &z, [-4.0, -50.0, 10.0]), foot("z", &z, [4.0, -50.0, 10.0])];
+    let laid = |order: &[usize]| {
+        let line = order.iter().map(|&i| edges[i].clone()).collect();
+        let s = saved("fillet", &[("a", 3.0)], vec![("line", line)], |s| s.face = "flat".into());
+        built(&s, &[("base", &base), ("x", &x), ("z", &z)])
+    };
+    // (the metal once, where beads share it)
+    let metal = |beads: &[Body]| {
+        let all = solidcraft_kernel::union_all(&beads.iter().collect::<Vec<_>>()).unwrap();
+        all.volume_at(1e-9).unwrap()
+    };
+    let each: Vec<Body> = (0..4).flat_map(|i| laid(&[i])).collect();
+    let want = metal(&each);
+    for order in [[0, 1, 2, 3], [1, 2, 0, 3], [3, 2, 1, 0]] {
+        let one = laid(&order);
+        let (v, once) = (volume_of(&one), metal(&one));
+        assert!((v - want).abs() < 0.5 && (once - want).abs() < 0.5, "{order:?}: {v}, {once} once, for {want}");
+    }
+}
+
+/// #46272: two blocks 4 apart on a plate, an a2.5 bead (leg 3.5355) along each of the two edges that face each other.
+/// Nothing cuts the beads, and the leg is shorter than the gap, so they only run into each other: 2 x 6.25 less the
+/// triangle both fill, (2 x 3.5355 - 4)^2 / 4 = 2.3579, over 20 mm is 202.843: one body with that metal once;
+/// not merged, two of 125. With each block's front edge in the weld too, mitred, the metal of a weld on each block, or not
+/// merged two bodies. The same with a bead all round each block, its leg longer than the gap.
+#[test]
+fn beads_in_a_narrow_gap_hold_the_metal_they_share_once() {
+    let round = |name: &'static str, b: &Body, x: [f64; 2]| {
+        let middle = (x[0] + x[1]) / 2.0;
+        [[middle, 0.0], [middle, 20.0], [x[0], 9.0], [x[1], 9.0]]
+            .map(|[x, y]| edge_pick(name, b.nearest_edge([x, y, 10.0].into(), 1e-3).unwrap().unwrap().0, [x, y, 10.0]))
+    };
+    let base = block([-50.0, -50.0, 0.0], [50.0, 50.0, 10.0]);
+    let (left, right) = (block([-22.0, 0.0, 10.0], [-2.0, 20.0, 30.0]), block([2.0, 0.0, 10.0], [22.0, 20.0, 30.0]));
+    let parts = [("base", &base), ("left", &left), ("right", &right)];
+    let foot = |name: &str, b: &Body, q: [f64; 3]| edge_pick(name, b.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let facing = [foot("left", &left, [-2.0, 9.0, 10.0]), foot("right", &right, [2.0, 9.0, 10.0])];
+    let front = [foot("left", &left, [-11.0, 0.0, 10.0]), foot("right", &right, [11.0, 0.0, 10.0])];
+    let sized = |line: Vec<WeldPick>, merge: bool, (throat, face): (f64, &str)| {
+        let edit = |s: &mut WeldSettings| (s.face, s.corners, s.merge_crossing) = (face.into(), "mitred".into(), merge);
+        built(&saved("fillet", &[("a", throat)], vec![("line", line)], edit), &parts)
+    };
+    let laid = |line: Vec<WeldPick>, merge: bool| sized(line, merge, (2.5, "flat"));
+    let one = laid(facing.to_vec(), true);
+    assert!(one.len() == 1 && (volume_of(&one) - 202.843).abs() < 0.01, "{} in {}", volume_of(&one), one.len());
+    let apart = laid(facing.to_vec(), false);
+    assert!(apart.len() == 2 && (volume_of(&apart) - 250.0).abs() < 0.01, "{} in {}", volume_of(&apart), apart.len());
+
+    let each: Vec<Body> = (0..2).flat_map(|i| laid(vec![facing[i].clone(), front[i].clone()], true)).collect();
+    let want = solidcraft_kernel::union_all(&each.iter().collect::<Vec<_>>()).unwrap().volume_at(1e-9).unwrap();
+    assert!(want < volume_of(&each) - 40.0, "{want} of {}", volume_of(&each));
+    let all = laid(facing.iter().chain(&front).cloned().collect(), true);
+    assert!(all.len() == 1 && (volume_of(&all) - want).abs() < 0.01, "{} in {} for {want}", volume_of(&all), all.len());
+    let all = laid(facing.iter().chain(&front).cloned().collect(), false);
+    assert!(all.len() == 2 && (volume_of(&all) - volume_of(&each)).abs() < 0.01, "{} in {}", volume_of(&all), all.len());
+
+    let rings = [round("left", &left, [-22.0, -2.0]), round("right", &right, [2.0, 22.0])].map(|ring| ring.to_vec());
+    let long = (2.96, "concave");
+    let each: Vec<Body> = rings.iter().flat_map(|ring| sized(ring.clone(), true, long)).collect();
+    let want = solidcraft_kernel::union_all(&each.iter().collect::<Vec<_>>()).unwrap().volume_at(1e-9).unwrap();
+    assert!(want < volume_of(&each) - 100.0, "{want} of {}", volume_of(&each));
+    for (merge, count, want) in [(true, 1, want), (false, 2, volume_of(&each))] {
+        let all = sized(rings.concat(), merge, long);
+        assert!(all.len() == count && (volume_of(&all) - want).abs() < 0.01, "{} in {} for {want}, {merge}", volume_of(&all), all.len());
     }
 }
 

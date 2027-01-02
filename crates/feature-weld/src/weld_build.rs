@@ -2029,9 +2029,12 @@ fn build_as_set(settings: &WeldSettings, parts: &[(&str, &Body)], task: Option<&
                 built.notices.push(WeldNotice::LengthsCut);
             }
         }
-        if settings.merge_crossing {
-            built.bodies = crossings_joined(built.bodies);
-        }
+        built.bodies = if settings.merge_crossing {
+            crossings_joined(built.bodies)
+        } else {
+            // (those that cross stay bodies of their own)
+            built.bodies.into_iter().flat_map(|bead| crossing_within(&bead).unwrap_or_else(|| vec![bead])).collect()
+        };
         if let Some(told) = meant::past_notch(settings, parts, &built)
             && !built.notices.contains(&told)
         {
@@ -2103,6 +2106,11 @@ const INSIDE_SHARE: f64 = 0.01;
 /// part's face only touches its box.
 fn boxes_cross(a: &Body, b: &Body) -> bool {
     let (Ok(x), Ok(y)) = (a.exact_bounds(), b.exact_bounds()) else { return false };
+    bounds_cross(&x, &y)
+}
+
+/// [`boxes_cross`] of two boxes measured already.
+fn bounds_cross(x: &solidcraft_geom::Aabb3, y: &solidcraft_geom::Aabb3) -> bool {
     let depth = |lo: f64, hi: f64, lo2: f64, hi2: f64| hi.min(hi2) - lo.max(lo2);
     depth(x.min.x, x.max.x, y.min.x, y.max.x) > TOUCH
         && depth(x.min.y, x.max.y, y.min.y, y.max.y) > TOUCH
@@ -2120,6 +2128,16 @@ fn shared_body(a: &Body, b: &Body) -> Option<Body> {
 /// The volume `a` and `b` share; 0 where they only touch or the kernel cannot say.
 fn shared_volume(a: &Body, b: &Body) -> f64 {
     shared_body(a, b).and_then(|common| common.volume_at(1e-9)).unwrap_or(0.0)
+}
+
+/// Whether the beads `a` and `b` cross: they share more than a thousandth of the smaller one. Less, and they only touch.
+fn beads_cross(a: &Body, b: &Body) -> bool {
+    // (boxes that do not cross share nothing: no volume measured)
+    if !boxes_cross(a, b) {
+        return false;
+    }
+    let (Some(u), Some(v)) = (a.volume_at(1e-9), b.volume_at(1e-9)) else { return false };
+    shared_volume(a, b) > 1e-3 * u.min(v)
 }
 
 /// `beads` with what runs inside a part cut away: a run carried through a web or a gusset
@@ -2180,7 +2198,46 @@ fn across_a_butt<'a>(s: &WeldSettings, parts: &[(&'a str, &'a Body)]) -> Vec<(&'
 /// so do the passes of one straight bead ([`bead_of`]), which are not compared: they are cells of one
 /// section, each less the ones laid after it. A pass that crosses another bead is one with it, and that body
 /// with every pass the other bead runs through. A union the kernel refuses leaves the two apart.
+/// A body that holds beads that cross each other ([`crossing_within`]) stays one body, with their
+/// metal in it once.
 fn crossings_joined(beads: Vec<Body>) -> Vec<Body> {
+    let mut whole = Vec::with_capacity(beads.len());
+    for bead in beads {
+        let Some(within) = crossing_within(&bead) else {
+            whole.push(bead);
+            continue;
+        };
+        whole.extend(one_body(one_each_crossing(within)));
+    }
+    one_each_crossing(whole)
+}
+
+/// `beads`, none of which crosses another, in one body; each its own where the kernel refuses that.
+fn one_body(beads: Vec<Body>) -> Vec<Body> {
+    let one = solidcraft_kernel::union_all(&beads.iter().collect::<Vec<_>>());
+    one.map_or(beads, |one| vec![one])
+}
+
+/// The beads in the one body `bead`, where some of them cross: the kernel lays the beads of one weld
+/// beside each other as they are, and where no part cut them they are one body still. `None` where
+/// none share more than a thousandth of the smaller one: those only touch.
+fn crossing_within(bead: &Body) -> Option<Vec<Body>> {
+    let lumps = bead.lumps().ok().filter(|lumps| lumps.len() > 1)?;
+    let bounds: Vec<_> = lumps.iter().map(|lump| lump.exact_bounds().ok()).collect();
+    let crossing = |i: usize, j: usize| {
+        // (boxes that do not cross share nothing: no volume measured)
+        if !matches!((&bounds[i], &bounds[j]), (Some(x), Some(y)) if bounds_cross(x, y)) {
+            return false;
+        }
+        let (Some(u), Some(v)) = (lumps[i].volume_at(1e-9), lumps[j].volume_at(1e-9)) else { return false };
+        shared_volume(&lumps[i], &lumps[j]) > 1e-3 * u.min(v)
+    };
+    let any = (1..lumps.len()).any(|j| (0..j).any(|i| crossing(i, j)));
+    any.then_some(lumps)
+}
+
+/// [`crossings_joined`] of beads that are one piece each.
+fn one_each_crossing(beads: Vec<Body>) -> Vec<Body> {
     // (each with the bead it is a pass of: none once it is one with another bead)
     let mut joined: Vec<(Body, Option<usize>)> = Vec::with_capacity(beads.len());
     for mut bead in beads {
@@ -8779,6 +8836,7 @@ fn fillet_side_built(
     // (some of the runs meet at outside corners, some cross in inside ones; what is told of the prisms;
     // whether the bead is built in rows: [`corners::rows`])
     let (mut crossed, mut told_prisms, mut in_rows): (bool, Vec<WeldNotice>, bool) = (false, Vec::new(), false);
+    let mut near = false;
     let mut picks = picks;
     // (all around: the general builder, which wraps the corners the separate prisms leave open;
     // a face on each half is that builder's too, the prisms have one arc)
@@ -9066,7 +9124,13 @@ fn fillet_side_built(
             // which closes the corner the square-ended prisms leave open
             // (kept to fall back on where that builder refuses)
             let prisms: Vec<&Body> = made.iter().flatten().map(|(body, _)| body).collect();
-            let meeting = corners::meeting(&prisms);
+            let meeting = if s.merge_crossing {
+                corners::meeting(&prisms)
+            } else {
+                let laid: Vec<(&FilletPick, &Body)> =
+                    quick_picks.iter().zip(&made).filter_map(|(pick, made)| Some((pick, &made.as_ref()?.0))).collect();
+                corners::meeting_apart(&laid, parts)
+            };
             // straight runs into bends tighter than their legs: one bead, sharp in those corners (W351)
             if made.iter().all(|made| matches!(made, Some((_, k)) if *k >= 1.0))
                 && let Some((mut bodies, length)) = tight_bends::joined(&quick_picks, &prisms, &meeting, parts, size, face)
@@ -9087,6 +9151,8 @@ fn fillet_side_built(
             }
             let meet = !shaped_lying && !meeting.corners.is_empty();
             crossed = meet && meeting.crosses;
+            // (beads that only touch may cross once their corners are laid: [`corners::rows`] tells)
+            near = meet && !meeting.touches.is_empty();
             if meet {
                 met_left = made.iter().filter(|m| m.is_none()).count();
                 met = prisms.into_iter().cloned().collect();
@@ -9401,13 +9467,13 @@ fn fillet_side_built(
     // refused as one bead, or crossing beads asked apart: each row of runs that meet round outside
     // corners a bead of its own at the size asked, joined afterwards where they cross. A gusset's upright
     // beside its curved foot shrank both (B43-4)
-    let refused = matches!(&built, Err(R::Kernel(_))) || (crossed && (built.is_err() || skipped > unread || !s.merge_crossing));
+    let refused = matches!(&built, Err(R::Kernel(_))) || (crossed && (built.is_err() || skipped > unread || !s.merge_crossing)) || near;
     if refused
-        && (crossed || quick_left.is_some())
+        && (crossed || near || quick_left.is_some())
         && quick_share >= 1.0
         && let Some(f) = {
-            let prisms = if crossed { &met } else { &quick_bodies };
-            corners::rows(&joints_asked, &undone, prisms, |row| attempt_with(row, size, false).ok())
+            let prisms = if crossed || near { &met } else { &quick_bodies };
+            corners::rows(&joints_asked, &undone, prisms, (!s.merge_crossing).then_some(parts), |row| attempt_with(row, size, false).ok())
         }
     {
         (built, in_rows) = (Ok(f), true);
