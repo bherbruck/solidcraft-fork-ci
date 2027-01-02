@@ -11014,6 +11014,27 @@ fn beads_side_by_side_across_a_narrow_gap_stay_apart_with_merge_crossing_off() {
     }
 }
 
+/// Two ribs 160 by 8 mm halved into each other on a plate, one foot edge of each in one weld, a = 3 mm flat: each rib cuts the
+/// bead along the other in two, 76 mm long each, so 684 mm^3. With Merge crossing off all four are bodies of their own, none of
+/// them one body of two loose pieces.
+#[test]
+fn a_bead_that_a_crossing_rib_cuts_in_two_is_two_bodies_with_merge_crossing_off() {
+    let plate = block([-100.0, -100.0, -10.0], [100.0, 100.0, 0.0]);
+    let low = without(&block([-80.0, -4.0, 0.0], [80.0, 4.0, 50.0]), &block([-4.0, -4.0, 25.0], [4.0, 4.0, 50.0]));
+    let high = without(&block([-4.0, -80.0, 0.0], [4.0, 80.0, 50.0]), &block([-4.0, -4.0, 0.0], [4.0, 4.0, 25.0]));
+    let parts = [("plate", &plate), ("low", &low), ("high", &high)];
+    let foot = |name: &str, body: &Body, q: [f64; 3]| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let (of_low, of_high) = (foot("low", &low, [40.0, 4.0, 0.0]), foot("high", &high, [4.0, 40.0, 0.0]));
+    for picks in [vec![of_low.clone(), of_high.clone()], vec![of_high, of_low]] {
+        let s = saved("fillet", &[("a", 3.0)], vec![("line", picks)], |s| {
+            (s.face, s.merge_crossing) = ("flat".into(), false);
+        });
+        let beads = built(&s, &parts);
+        let pieces: Vec<(usize, f64)> = beads.iter().map(|b| (b.lumps().unwrap().len(), b.volume_at(1e-9).unwrap())).collect();
+        assert!(pieces.len() == 4 && pieces.iter().all(|(n, v)| *n == 1 && (v - 9.0 * 76.0).abs() < 1e-6), "{pieces:?}");
+    }
+}
+
 /// The blocks of the test before, 4 and 1 mm apart, with a leg longer than the gap: each block's bead runs to the other one's wall,
 /// which cuts it off, and an end of a bead on the one touches a bead on the other. With Merge crossing off each keeps the
 /// bead it has welded alone; three blocks in a row too, twelve joints.

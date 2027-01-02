@@ -164,7 +164,11 @@ pub(super) fn rows(
     for laid in laid.into_iter().flatten() {
         match laid {
             Laid::Built(fillet) => built.push(*fillet),
-            Laid::Prism(bead) => alone.push(bead),
+            // (a part across the joint cuts its prism in pieces: bodies of their own, as the builder lays them)
+            Laid::Prism(bead) => match apart.and_then(|_| bead.lumps().ok()) {
+                Some(pieces) if pieces.len() > 1 => alone.extend(pieces),
+                _ => alone.push(bead),
+            },
         }
     }
     let mut built = built.into_iter();
