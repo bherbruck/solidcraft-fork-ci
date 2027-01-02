@@ -164,11 +164,7 @@ pub(super) fn rows(
     for laid in laid.into_iter().flatten() {
         match laid {
             Laid::Built(fillet) => built.push(*fillet),
-            // (a part across the joint cuts its prism in pieces: bodies of their own, as the builder lays them)
-            Laid::Prism(bead) => match apart.and_then(|_| bead.lumps().ok()) {
-                Some(pieces) if pieces.len() > 1 => alone.extend(pieces),
-                _ => alone.push(bead),
-            },
+            Laid::Prism(bead) => alone.push(bead),
         }
     }
     let mut built = built.into_iter();
@@ -180,6 +176,15 @@ pub(super) fn rows(
         all.corners.extend(more.corners);
     }
     all.more.extend(alone);
+    if apart.is_some() {
+        // a bead that a part across it cuts in pieces: each a body of its own, as where the joints are built together
+        let mut pieces = std::iter::once(all.body).chain(all.more).flat_map(|bead| match bead.lumps() {
+            Ok(pieces) if pieces.len() > 1 => pieces,
+            _ => vec![bead],
+        });
+        all.body = pieces.next()?;
+        all.more = pieces.collect();
+    }
     // (the prisms' paths are not measured here)
     all.length = None;
     Some(all)
