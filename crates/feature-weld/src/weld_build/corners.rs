@@ -62,12 +62,35 @@ pub(super) fn meeting(beads: &[&Body]) -> Meeting {
     Meeting { corners: touching, crosses: !crossing.is_empty() }
 }
 
+/// [`meeting`] of beads that stay bodies of their own where they cross: two cross wherever they share metal, by the
+/// measure that splits them afterwards ([`super::beads_cross`]). Beads side by side across a gap run into each other all along,
+/// with no end of the one on the other.
+pub(super) fn meeting_apart(beads: &[&Body]) -> Meeting {
+    let mut met = meeting(beads);
+    for (j, b) in beads.iter().enumerate() {
+        for (i, a) in beads[..j].iter().enumerate() {
+            if super::beads_cross(a, b) {
+                met.corners.retain(|pair| *pair != [i, j]);
+                met.crosses = true;
+            }
+        }
+    }
+    met
+}
+
 /// The fillet on `joints` as one bead for each row of them that meets round outside corners, all in one
 /// [`Fillet`]. A joint alone in its row keeps its prism (`prisms`, in the joints' order, of all but the
 /// `undone`), any other bead is `build`'s. `None` where one does not build, where all the joints are one
-/// row (`build` had them already), and for more than [`MOST_JOINTS_ALONE`].
-pub(super) fn rows(joints: &[FilletPick], undone: &[FilletPick], prisms: &[Body], build: impl Fn(&[FilletPick]) -> Option<Fillet>) -> Option<Fillet> {
-    if joints.len() < 2 || joints.len() > MOST_JOINTS_ALONE {
+/// row (`build` had them already), and for more than [`MOST_JOINTS_ALONE`], but where crossing beads are asked
+/// `apart` ([`meeting_apart`]).
+pub(super) fn rows(
+    joints: &[FilletPick],
+    undone: &[FilletPick],
+    prisms: &[Body],
+    apart: bool,
+    build: impl Fn(&[FilletPick]) -> Option<Fillet>,
+) -> Option<Fillet> {
+    if joints.len() < 2 || (joints.len() > MOST_JOINTS_ALONE && !apart) {
         return None;
     }
     let mut prisms = prisms.iter();
@@ -82,7 +105,8 @@ pub(super) fn rows(joints: &[FilletPick], undone: &[FilletPick], prisms: &[Body]
     }
     // each joint's row, by its first joint
     let mut row: Vec<usize> = (0..joints.len()).collect();
-    for [a, b] in meeting(&beads.iter().collect::<Vec<_>>()).corners {
+    let laid: Vec<&Body> = beads.iter().collect();
+    for [a, b] in if apart { meeting_apart(&laid) } else { meeting(&laid) }.corners {
         let (keep, gone) = (row[a].min(row[b]), row[a].max(row[b]));
         row.iter_mut().filter(|r| **r == gone).for_each(|r| *r = keep);
     }

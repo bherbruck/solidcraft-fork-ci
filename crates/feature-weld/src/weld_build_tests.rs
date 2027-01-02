@@ -10972,6 +10972,45 @@ fn crossing_fillets_stop_at_the_webs_and_merge_in_each_corner() {
     assert!(apart.len() >= 6, "merge crossing off: the beads stay apart ({})", apart.len());
 }
 
+/// Two blocks 20 by 20 mm, 4 mm apart, each welded all round with a fillet a = 2.5 mm flat, all eight edges in one weld.
+/// The two beads in the gap are z = 2.5 * sqrt(2) = 3.536 mm wide each, so they run into each other along it, with no end of
+/// the one on the other. With Merge crossing off each block keeps a bead of its own, the same one as welded alone, and what
+/// they share is in both. With it on they are one, with the shared metal in it once.
+#[test]
+fn beads_side_by_side_across_a_narrow_gap_stay_apart_with_merge_crossing_off() {
+    let plate = block([-50.0, -50.0, -10.0], [90.0, 70.0, 0.0]);
+    let (left, right) = (block([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]), block([24.0, 0.0, 0.0], [44.0, 20.0, 20.0]));
+    let parts = [("plate", &plate), ("left", &left), ("right", &right)];
+    let round = |name: &str, body: &Body, x: f64| -> Vec<WeldPick> {
+        [[x + 9.0, 0.0, 0.0], [x + 20.0, 9.0, 0.0], [x + 9.0, 20.0, 0.0], [x, 9.0, 0.0]]
+            .map(|q| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q))
+            .to_vec()
+    };
+    let (of_left, of_right) = (round("left", &left, 0.0), round("right", &right, 24.0));
+    let volumes = |picks: Vec<WeldPick>, merge: bool, corners: &str| -> Vec<f64> {
+        let s = saved("fillet", &[("a", 2.5)], vec![("line", picks)], |s| {
+            (s.face, s.corners, s.merge_crossing) = ("flat".into(), corners.into(), merge);
+        });
+        built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect()
+    };
+    for corners in ["mitred", "wrapped"] {
+        let alone = volumes(of_left.clone(), false, corners);
+        assert_eq!(alone.len(), 1, "{corners}: one bead round one block");
+        // the picks of both blocks in turn: their order says nothing
+        let both: Vec<WeldPick> = of_left.iter().zip(&of_right).flat_map(|(l, r)| [r.clone(), l.clone()]).collect();
+        let apart = volumes(both.clone(), false, corners);
+        assert_eq!(apart.len(), 2, "{corners}: {apart:?}");
+        assert!(apart.iter().all(|v| (v - alone[0]).abs() < 1e-6 * alone[0]), "{corners}: {apart:?}, alone {alone:?}");
+        let merged = volumes(both, true, corners);
+        assert_eq!(merged.len(), 1, "{corners}: {merged:?}");
+        // the sections share a triangle 2 z - 4 wide and z - 2 high, (z - 2)^2 in all, along the 20 mm between the blocks'
+        // corners; a little more past them
+        let shared = (2.5 * std::f64::consts::SQRT_2 - 2.0).powi(2) * 20.0;
+        let once = 2.0 * alone[0] - merged[0];
+        assert!(once > 0.99 * shared && once < 1.3 * shared, "{corners}: {once} mm3 shared, {shared} along the blocks");
+    }
+}
+
 /// Passes of one bead are not joined, whatever they share; a bead that crosses them is one with every pass it
 /// runs through and only those, whether it is laid in passes itself or not. Bead A: three passes 10 high along x (100),
 /// y 0 to 10, 9 to 20 (1 mm in the first) and 20 to 30. Across it, x 40 to 50, a bead from y -20 to 15: 35 long, 25 of it
