@@ -4781,6 +4781,8 @@ impl Session {
         let mut warnings: Vec<String> = super::design_link::component_link_open_warning(&doc, path)
             .into_iter()
             .chain(doc.newer_file.iter().flat_map(|file| file.warnings()))
+            // (as `doc.open` says them: what reading an older file put right or builds another way)
+            .chain(doc.load_warnings.iter().cloned())
             .collect();
         for warning in restore_linked_inputs(&mut doc, Some(path), validation, super::component_link::LinkedRead::All) {
             log::warn!("{path}: {warning}");

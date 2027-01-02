@@ -632,7 +632,18 @@ const ONE_PLACE_MM: f64 = 0.1;
 fn beads_differ(saved: &[ModelBody], built: &Result<Vec<ModelBody>, String>) -> Option<String> {
     match built {
         Err(why) => Some(format!("it is no longer built: {}", why.trim_end_matches('.'))),
-        Ok(built) if built.len() != saved.len() => Some(format!("beads: {} saved, {} rebuilt", saved.len(), built.len())),
+        Ok(built) if built.len() != saved.len() => {
+            let mut why = format!("beads: {} saved, {} rebuilt", saved.len(), built.len());
+            // (and the metal where that is another too: the weld's weight)
+            let metal = |beads: &[ModelBody]| beads.iter().map(|b| b.body.volume_at(1e-6)).sum::<Option<f64>>();
+            if let (Some(was), Some(now)) = (metal(saved), metal(built))
+                && !built.is_empty()
+                && (was - now).abs() > 1e-5 * was.abs().max(now.abs())
+            {
+                why.push_str(&format!("; volume {was:.3} mm³ saved, {now:.3} mm³ rebuilt"));
+            }
+            Some(why)
+        }
         Ok(built) => {
             let boxed = |b: &ModelBody| b.body.exact_bounds().ok();
             // (beads with no box read are compared as if they lay together)
@@ -4885,6 +4896,111 @@ fn a_bead_that_comes_out_differently_stays_as_it_was_saved() {
     assert!(told.contains("360.000 mm³ saved, 1000.000 mm³ rebuilt"), "{told}");
     assert_eq!(beads_differ(&saved, &Err("no joint.".into())).as_deref(), Some("it is no longer built: no joint"));
     assert_eq!(beads_differ(&saved, &Ok(Vec::new())).as_deref(), Some("beads: 1 saved, 0 rebuilt"));
+}
+
+/// Two blocks 4 mm apart, a flat fillet a = 2.5 mm round both in one weld with Merge crossing beads off, saved by a version
+/// that made one body of its two beads, the metal they share in it once. Opened it keeps that body and its weight, which
+/// is said; built again, by Use Rebuilt Body or because a part changed, it is two beads with more metal, and that
+/// is said too, with both volumes. Built with no beads in the file it is the two beads.
+#[test]
+fn beads_that_cross_saved_as_one_body_keep_their_weight_until_they_are_built_again() {
+    use serde_json::json;
+    let welded = |merge: bool| {
+        let mut s = Session::default();
+        let block = |x: f64| [[x, 0.0], [x + 20.0, 0.0], [x + 20.0, 20.0], [x, 20.0]];
+        ribs_on_a_plate(&mut s, &[("Left", block(0.0), &[]), ("Right", block(24.0), &[])]);
+        let round = |x: f64| [[x + 9.0, 0.0], [x + 20.0, 9.0], [x + 9.0, 20.0], [x, 9.0]];
+        let line = foot_picks(&s, &[round(0.0), round(24.0)].concat());
+        let weld = json!({"weld_type":"fillet","face":"flat","corners":"mitred","size":{"a":2.5},"merge_crossing":merge,"picks":{"line":line}});
+        s.execute("weld.create", &weld).unwrap();
+        let _ = s.weld_beads();
+        s
+    };
+    let (s, older) = (welded(false), welded(true));
+    let id = s.doc.welds[0].id;
+    let beads = |s: &Session| -> (usize, f64) {
+        let _ = s.weld_beads();
+        let held = s.weld_beads.lock().unwrap();
+        let beads = held.built[&id].beads.as_ref().unwrap();
+        (beads.len(), beads.iter().map(|b| b.body.volume_at(1e-9).unwrap()).sum())
+    };
+    // the corner of a bead is mitred: each side's section a * a runs on to the corner of its leg z, less the mitre's third, so
+    // round a block 4 * (20 * a^2 + z^3 / 3)
+    let z = 2.5 * std::f64::consts::SQRT_2;
+    let round_one = 4.0 * (20.0 * 2.5 * 2.5 + z.powi(3) / 3.0);
+    let (apart, joined) = (beads(&s), beads(&older));
+    assert!(apart.0 == 2 && (apart.1 - 2.0 * round_one).abs() < 0.01, "{apart:?}, each {round_one}");
+    // between the blocks the two share h^2 for h = z - 2, along 20 mm, and 2 h^2 + 2 h^3 / 3 past each end of that
+    let h = z - 2.0;
+    let shared = 24.0 * h * h + 4.0 * h.powi(3) / 3.0;
+    assert!(joined.0 == 1 && (joined.1 + shared - apart.1).abs() < 0.01, "{joined:?}, {shared} shared");
+
+    let mut theirs = older.beads_to_save();
+    theirs[0].weld = id;
+    let theirs = s.model.saved_if_checked(&s.doc).unwrap().with_weld_beads(theirs);
+    let open = || {
+        let opened = Session::opened((*s.doc).clone(), None);
+        opened.take_saved_beads(&theirs, false);
+        opened
+    };
+    let same = |is: (usize, f64), wanted: (usize, f64), when: &str| {
+        assert!(is.0 == wanted.0 && (is.1 - wanted.1).abs() < 0.01, "{when}: {is:?}, not {wanted:?}")
+    };
+    let both = format!("beads: 1 saved, 2 rebuilt; volume {:.3} mm³ saved, {:.3} mm³ rebuilt", joined.1, apart.1);
+
+    let mut opened = open();
+    same(beads(&opened), joined, "opened");
+    let news = opened.take_weld_news();
+    assert!(matches!(&news[..], [WeldNews::AsSaved(_, why)] if *why == both), "{news:?}, not {both}");
+    assert_eq!(beads(&opened).0, 1, "drawn again");
+    let used = opened.execute("timeline.use_rebuilt", &json!({"bodies": ["W1"]})).unwrap();
+    assert_eq!(used["bodies"], json!(["W1"]));
+    same(beads(&opened), apart, "the rebuilt one used");
+
+    // (an edit before the weld that changes its plate: 2 mm thicker below)
+    let mut edited = open();
+    same(beads(&edited), joined, "before the edit");
+    edited.take_weld_news();
+    let thicker = json!({"feature":edited.doc.features[0].id,"set":{"corner":[-120,-120,-12],"height":12}});
+    edited.execute("timeline.edit", &thicker).unwrap();
+    same(beads(&edited), apart, "a part before it edited");
+    let news = edited.take_weld_news();
+    assert!(matches!(&news[..], [WeldNews::BuiltAgain(_, why)] if *why == both), "{news:?}, not {both}");
+
+    same(beads(&Session::opened((*s.doc).clone(), None)), apart, "a file without its beads");
+}
+
+/// The command line builds a saved design again and never takes its beads as saved, so it says that a weld with Merge
+/// crossing beads off can weigh more. `two-blocks-beads-crossing-0.80.0.sc`: blocks 20 by 20 mm, 4 mm apart, a fillet weld
+/// of 4 mm throat round each, saved by 0.80.0 with one bead of 2656.574 mm³.
+#[test]
+fn a_script_on_a_saved_weld_with_crossing_beads_apart_says_it_can_weigh_more() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/two-blocks-beads-crossing-0.80.0.sc");
+    let bytes = std::fs::read(&path).unwrap();
+    let told = |said: &[String]| said.iter().filter(|line| line.contains("Merge crossing beads off") && line.contains("can weigh more")).count();
+    // round a block as above, less what the other block cuts off the bead along it, whose leg z is wider than the gap
+    let z = 4.0 * std::f64::consts::SQRT_2;
+    let round_one = 4.0 * (20.0 * 16.0 + z.powi(3) / 3.0) - 20.0 * (z - 4.0).powi(2) / 2.0;
+    let check = |s: &Session, said: &[String], when: &str| {
+        assert_eq!(told(said), 1, "{when}: {said:?}");
+        let _ = s.weld_beads();
+        let held = s.weld_beads.lock().unwrap();
+        let volumes: Vec<f64> = held.built[&s.doc.welds[0].id].beads.as_ref().unwrap().iter().map(|b| b.body.volume_at(1e-9).unwrap()).collect();
+        assert!(volumes.len() == 2 && volumes.iter().all(|v| (v - round_one).abs() < 1e-3), "{when}: {volumes:?}, not {round_one} each");
+    };
+    let (script, said) = Session::opened_container_at(&bytes, path.to_str().unwrap(), Default::default(), true).unwrap();
+    check(&script, &said, "a script's --in");
+    let mut opened = Session::default();
+    let reply = opened.execute("doc.open", &serde_json::json!({"path": path})).unwrap();
+    let said: Vec<String> = reply["warnings"].as_array().into_iter().flatten().filter_map(|w| Some(w.as_str()?.to_string())).collect();
+    check(&opened, &said, "doc.open in a script");
+
+    // saved by this version, nothing is left to say
+    let dir = tempfile::tempdir().unwrap();
+    let again = dir.path().join("again.sc");
+    opened.execute("file.save_as", &serde_json::json!({"path": again})).unwrap();
+    let (_, said) = Session::opened_container_at(&std::fs::read(&again).unwrap(), again.to_str().unwrap(), Default::default(), true).unwrap();
+    assert_eq!(told(&said), 0, "{said:?}");
 }
 
 /// W125: butt welds in other grooves are not alike; the groove a fillet still holds from the panel says nothing.

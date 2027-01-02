@@ -2123,6 +2123,16 @@ fn shared_volume(a: &Body, b: &Body) -> f64 {
     shared_body(a, b).and_then(|common| common.volume_at(1e-9)).unwrap_or(0.0)
 }
 
+/// Whether the beads `a` and `b` cross: they share more than a thousandth of the smaller one. Less, and they only touch.
+fn beads_cross(a: &Body, b: &Body) -> bool {
+    // (boxes that do not cross share nothing: no volume measured)
+    if !boxes_cross(a, b) {
+        return false;
+    }
+    let (Some(u), Some(v)) = (a.volume_at(1e-9), b.volume_at(1e-9)) else { return false };
+    shared_volume(a, b) > 1e-3 * u.min(v)
+}
+
 /// `beads` with what runs inside a part cut away: a run carried through a web or a gusset
 /// standing on its joint, or into the wall at its end or beside it (FO42, FJ33, FJ35). Only a part
 /// holding more than [`INSIDE_SHARE`] of the bead there is cut ([`run_into`]), and a run cut through
@@ -8810,6 +8820,7 @@ fn fillet_side_built(
     // (some of the runs meet at outside corners, some cross in inside ones; what is told of the prisms;
     // whether the bead is built in rows: [`corners::rows`])
     let (mut crossed, mut told_prisms, mut in_rows): (bool, Vec<WeldNotice>, bool) = (false, Vec::new(), false);
+    let mut near = false;
     let mut picks = picks;
     // (all around: the general builder, which wraps the corners the separate prisms leave open;
     // a face on each half is that builder's too, the prisms have one arc)
@@ -9097,7 +9108,13 @@ fn fillet_side_built(
             // which closes the corner the square-ended prisms leave open
             // (kept to fall back on where that builder refuses)
             let prisms: Vec<&Body> = made.iter().flatten().map(|(body, _)| body).collect();
-            let meeting = corners::meeting(&prisms);
+            let meeting = if s.merge_crossing {
+                corners::meeting(&prisms)
+            } else {
+                let laid: Vec<(&FilletPick, &Body)> =
+                    quick_picks.iter().zip(&made).filter_map(|(pick, made)| Some((pick, &made.as_ref()?.0))).collect();
+                corners::meeting_apart(&laid, parts)
+            };
             // straight runs into bends tighter than their legs: one bead, sharp in those corners (W351)
             if made.iter().all(|made| matches!(made, Some((_, k)) if *k >= 1.0))
                 && let Some((mut bodies, length)) = tight_bends::joined(&quick_picks, &prisms, &meeting, parts, size, face)
@@ -9118,6 +9135,8 @@ fn fillet_side_built(
             }
             let meet = !shaped_lying && !meeting.corners.is_empty();
             crossed = meet && meeting.crosses;
+            // (beads that only touch may cross once their corners are laid: [`corners::rows`] tells)
+            near = meet && !meeting.touches.is_empty();
             if meet {
                 met_left = made.iter().filter(|m| m.is_none()).count();
                 met = prisms.into_iter().cloned().collect();
@@ -9432,13 +9451,13 @@ fn fillet_side_built(
     // refused as one bead, or crossing beads asked apart: each row of runs that meet round outside
     // corners a bead of its own at the size asked, joined afterwards where they cross. A gusset's upright
     // beside its curved foot shrank both (B43-4)
-    let refused = matches!(&built, Err(R::Kernel(_))) || (crossed && (built.is_err() || skipped > unread || !s.merge_crossing));
+    let refused = matches!(&built, Err(R::Kernel(_))) || (crossed && (built.is_err() || skipped > unread || !s.merge_crossing)) || near;
     if refused
-        && (crossed || quick_left.is_some())
+        && (crossed || near || quick_left.is_some())
         && quick_share >= 1.0
         && let Some(f) = {
-            let prisms = if crossed { &met } else { &quick_bodies };
-            corners::rows(&joints_asked, &undone, prisms, |row| attempt_with(row, size, false).ok())
+            let prisms = if crossed || near { &met } else { &quick_bodies };
+            corners::rows(&joints_asked, &undone, prisms, (!s.merge_crossing).then_some(parts), |row| attempt_with(row, size, false).ok())
         }
     {
         (built, in_rows) = (Ok(f), true);

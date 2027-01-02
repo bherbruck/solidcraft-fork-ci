@@ -1249,17 +1249,27 @@ fn mark_unstitch_names(d: &mut Document, version: u32, applied: Option<&[String]
 /// one's place: a design from before either is told.
 const WELD_BEADS_CHANGED: &str = "weld-plugs-on-tilted-floors";
 
+/// The change since which beads that cross are bodies of their own everywhere where a weld has Merge crossing beads off.
+const CROSSING_BEADS_APART: &str = "weld-crossing-beads-apart";
+
 /// Say of `d`, just read from a design from before then, that its welds can differ in size, length, number or place:
 /// their beads are built again as it opens. Only where it shows one: a suppressed weld has no bead, and one converted to
-/// bodies keeps those as they were saved.
+/// bodies keeps those as they were saved. From before [`CROSSING_BEADS_APART`] alone, only welds with Merge crossing beads
+/// off can differ, and only by weighing more.
 fn tell_rebuilt_welds(d: &mut Document, version: u32, applied: Option<&[String]>) {
-    if !DESIGN.predates_change(version, applied, WELD_BEADS_CHANGED) {
+    let all = DESIGN.predates_change(version, applied, WELD_BEADS_CHANGED);
+    if !all && !DESIGN.predates_change(version, applied, CROSSING_BEADS_APART) {
         return;
     }
     let shown = |feature: u64| d.features.iter().any(|f| f.id == feature && !f.suppressed);
     let converted = |weld: u64| d.weld_bodies.iter().any(|b| b.weld == weld && shown(b.feature));
-    if d.welds.iter().any(|w| !w.suppressed && !converted(w.id)) {
-        d.load_warnings.push("Welds were built again in this version and can differ in size, length, number or place. Check them.".into());
+    let told = if all {
+        "Welds were built again in this version and can differ in size, length, number or place. Check them."
+    } else {
+        "In a weld with Merge crossing beads off, each bead now has the metal it shares with another bead of that weld. Such a weld can weigh more once it is built again. Check them."
+    };
+    if d.welds.iter().any(|w| (all || !w.settings.merge_crossing) && !w.suppressed && !converted(w.id)) {
+        d.load_warnings.push(told.into());
     }
 }
 
@@ -4912,6 +4922,30 @@ mod tests {
         assert_eq!(told(shown(), Some(true), before()), 0, "a converted weld");
         assert_eq!(told(shown(), Some(false), before()), 1, "a converted weld whose body is suppressed");
         assert_eq!(told(serde_json::json!([weld(1, false), weld(2, false)]), Some(true), before()), 1, "one of two converted");
+    }
+
+    /// A design from before beads that cross stayed apart everywhere says so once where a weld has Merge crossing beads off:
+    /// it can weigh more built again. Not one with it on, a suppressed one, or one saved since; one from before all beads last
+    /// changed says that instead.
+    #[test]
+    fn a_design_with_crossing_beads_kept_apart_from_before_says_they_can_weigh_more() {
+        let told = |merge: bool, suppressed: bool, format: &str| {
+            let mut settings = serde_json::to_value(crate::weld::WeldSettings::default()).unwrap();
+            settings["merge_crossing"] = merge.into();
+            let welds = serde_json::json!([{"id": 1, "number": 1, "settings": settings, "symbol": null, "suppressed": suppressed}]);
+            let saved = format!(r#"{{"format":"solidcraft/{format},"name":"A","units":"mm","params":[],"features":[],"next_id":2,"welds":{welds}}}"#);
+            let d = read(&saved).unwrap();
+            assert!(!read(&d.to_json()).unwrap().load_warnings.iter().any(|w| w.contains("weigh more")), "saved again");
+            let of = |words: &str| d.load_warnings.iter().filter(|w| w.contains(words)).count();
+            (of("can weigh more"), of("Welds were built again"))
+        };
+        // (0.80.0's format)
+        let last = r#"110""#;
+        assert_eq!(told(false, false, last), (1, 0), "off");
+        assert_eq!(told(true, false, last), (0, 0), "on");
+        assert_eq!(told(false, true, last), (0, 0), "suppressed");
+        assert_eq!(told(false, false, r#"107""#), (0, 1), "from before all beads changed");
+        assert_eq!(told(false, false, r#"111","format_pending":["weld-crossing-beads-apart"]"#), (0, 0), "saved by this version");
     }
 
     /// A spot weld from before the gap under a spot had a limit says so, whatever format before it the design is in, and

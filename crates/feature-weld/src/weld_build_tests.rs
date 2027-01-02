@@ -10972,6 +10972,110 @@ fn crossing_fillets_stop_at_the_webs_and_merge_in_each_corner() {
     assert!(apart.len() >= 6, "merge crossing off: the beads stay apart ({})", apart.len());
 }
 
+/// Two blocks 20 by 20 mm, 4 mm apart, each welded all round with a fillet a = 2.5 mm flat, all eight edges in one weld.
+/// The two beads in the gap are z = 2.5 * sqrt(2) = 3.536 mm wide each, so they run into each other along it, with no end of
+/// the one on the other. With Merge crossing off each block keeps a bead of its own, the same one as welded alone, and what
+/// they share is in both. With it on they are one, with the shared metal in it once.
+#[test]
+fn beads_side_by_side_across_a_narrow_gap_stay_apart_with_merge_crossing_off() {
+    let plate = block([-50.0, -50.0, -10.0], [90.0, 70.0, 0.0]);
+    let (left, right) = (block([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]), block([24.0, 0.0, 0.0], [44.0, 20.0, 20.0]));
+    let parts = [("plate", &plate), ("left", &left), ("right", &right)];
+    let round = |name: &str, body: &Body, x: f64| -> Vec<WeldPick> {
+        [[x + 9.0, 0.0, 0.0], [x + 20.0, 9.0, 0.0], [x + 9.0, 20.0, 0.0], [x, 9.0, 0.0]]
+            .map(|q| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q))
+            .to_vec()
+    };
+    let (of_left, of_right) = (round("left", &left, 0.0), round("right", &right, 24.0));
+    let volumes = |picks: Vec<WeldPick>, merge: bool, corners: &str| -> Vec<f64> {
+        let s = saved("fillet", &[("a", 2.5)], vec![("line", picks)], |s| {
+            (s.face, s.corners, s.merge_crossing) = ("flat".into(), corners.into(), merge);
+        });
+        built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect()
+    };
+    for corners in ["mitred", "wrapped"] {
+        let alone = volumes(of_left.clone(), false, corners);
+        assert_eq!(alone.len(), 1, "{corners}: one bead round one block");
+        // the picks of both blocks in turn: their order says nothing
+        let both: Vec<WeldPick> = of_left.iter().zip(&of_right).flat_map(|(l, r)| [r.clone(), l.clone()]).collect();
+        let apart = volumes(both.clone(), false, corners);
+        assert_eq!(apart.len(), 2, "{corners}: {apart:?}");
+        assert!(apart.iter().all(|v| (v - alone[0]).abs() < 1e-6 * alone[0]), "{corners}: {apart:?}, alone {alone:?}");
+        let merged = volumes(both, true, corners);
+        assert_eq!(merged.len(), 1, "{corners}: {merged:?}");
+        // the sections share a triangle 2 h wide and h = z - 2 high, h^2, along the 20 mm between the blocks' corners. Past
+        // each end two mitred beads go on sharing it for 2 mm, then h^2 - w^2 at w more: 2 h^2 + 2 h^3 / 3. Two wrapped
+        // ones are rounded off there and share less.
+        let h = 2.5 * std::f64::consts::SQRT_2 - 2.0;
+        let (along, past) = (20.0 * h * h, 4.0 * h * h + 4.0 * h.powi(3) / 3.0);
+        let once = 2.0 * alone[0] - merged[0];
+        let right = if corners == "mitred" { (once - along - past).abs() < 0.01 } else { once > along && once < along + past };
+        assert!(right, "{corners}: {once} mm3 shared, by hand {along} and {past}");
+    }
+}
+
+/// The blocks of the test before, 4 and 1 mm apart, with a leg longer than the gap: each block's bead runs to the other one's wall,
+/// which cuts it off, and an end of a bead on the one touches a bead on the other. With Merge crossing off each keeps the
+/// bead it has welded alone; three blocks in a row too, twelve joints.
+#[test]
+fn beads_across_a_gap_narrower_than_their_leg_stay_apart_with_merge_crossing_off() {
+    let plate = block([-50.0, -50.0, -10.0], [130.0, 70.0, 0.0]);
+    for (gap, count, face, corners) in [(4.0, 2, "concave", "mitred"), (1.0, 2, "flat", "wrapped"), (4.0, 3, "flat", "mitred")] {
+        let starts: Vec<f64> = (0..count).map(|k| (20.0 + gap) * f64::from(k)).collect();
+        let blocks: Vec<Body> = starts.iter().map(|&x| block([x, 0.0, 0.0], [x + 20.0, 20.0, 20.0])).collect();
+        let names = ["first", "second", "third"];
+        let mut parts = vec![("plate", &plate)];
+        parts.extend(names.into_iter().zip(&blocks));
+        let round = |k: usize| -> Vec<WeldPick> {
+            let (body, x) = (&blocks[k], starts[k]);
+            [[x + 9.0, 0.0, 0.0], [x + 20.0, 9.0, 0.0], [x + 9.0, 20.0, 0.0], [x, 9.0, 0.0]]
+                .map(|q| edge_pick(names[k], body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q))
+                .to_vec()
+        };
+        let volumes = |picks: Vec<WeldPick>| -> Vec<f64> {
+            let s = saved("fillet", &[("a", 2.96)], vec![("line", picks)], |s| {
+                (s.face, s.corners, s.merge_crossing) = (face.into(), corners.into(), false);
+            });
+            let mut all: Vec<f64> = built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect();
+            all.sort_by(f64::total_cmp);
+            all
+        };
+        let mut alone: Vec<f64> = (0..blocks.len()).flat_map(|k| volumes(round(k))).collect();
+        alone.sort_by(f64::total_cmp);
+        let apart = volumes((0..blocks.len()).rev().flat_map(round).collect());
+        let same = apart.len() == alone.len() && apart.iter().zip(&alone).all(|(a, b)| (a - b).abs() < 1e-6 * b);
+        assert!(same, "{gap} mm apart, {face}, {corners}: {apart:?}, alone {alone:?}");
+    }
+}
+
+/// Two blocks 4 mm apart, a raised a = 4.64 mm fillet on three edges of each, of the one's along the gap only the left
+/// block's. The straight beads of the two only touch: only run on round its mitred corners does the left ring cross the
+/// right one. With Merge crossing off each still is the bead it is alone.
+#[test]
+fn beads_that_cross_only_at_a_mitred_corner_stay_apart_with_merge_crossing_off() {
+    let plate = block([-120.0, -80.0, -10.0], [60.0, 90.0, 0.0]);
+    let (left, right) = (block([-60.0, 0.0, 0.0], [-40.0, 20.0, 25.0]), block([-36.0, 0.0, 0.0], [9.0, 35.0, 25.0]));
+    let parts = [("plate", &plate), ("left", &left), ("right", &right)];
+    let pick = |name: &str, body: &Body, q: [f64; 3]| edge_pick(name, body.nearest_edge(q.into(), 1e-3).unwrap().unwrap().0, q);
+    let of_left = [[-40.0, 9.0, 0.0], [-60.0, 9.0, 0.0], [-52.0, 0.0, 0.0]].map(|q| pick("left", &left, q));
+    let of_right = [[-19.0, 35.0, 0.0], [-19.0, 0.0, 0.0], [9.0, 15.0, 0.0]].map(|q| pick("right", &right, q));
+    let laid = |picks: Vec<WeldPick>, merge: bool| -> Vec<f64> {
+        let s = saved("fillet", &[("a", 4.64)], vec![("line", picks)], |s| {
+            (s.face, s.corners, s.merge_crossing) = ("convex".into(), "mitred".into(), merge);
+        });
+        let mut all: Vec<f64> = built(&s, &parts).iter().map(|b| b.volume_at(1e-9).unwrap()).collect();
+        all.sort_by(f64::total_cmp);
+        all
+    };
+    let alone = [laid(of_left.to_vec(), false), laid(of_right.to_vec(), false)].concat();
+    let both = [of_right, of_left].concat();
+    let apart = laid(both.clone(), false);
+    let same = apart.len() == 2 && alone.len() == 2 && apart.iter().zip(&alone).all(|(a, b)| (a - b).abs() < 1e-6 * b);
+    assert!(same, "{apart:?}, alone {alone:?}");
+    let merged = laid(both, true);
+    assert!(merged.len() == 1 && merged[0] < alone.iter().sum::<f64>() - 30.0, "{merged:?}, alone {alone:?}");
+}
+
 /// Passes of one bead are not joined, whatever they share; a bead that crosses them is one with every pass it
 /// runs through and only those, whether it is laid in passes itself or not. Bead A: three passes 10 high along x (100),
 /// y 0 to 10, 9 to 20 (1 mm in the first) and 20 to 30. Across it, x 40 to 50, a bead from y -20 to 15: 35 long, 25 of it
@@ -12377,8 +12481,7 @@ fn a_bead_carried_over_a_round_joins_beads_that_cross() {
 /// Nothing cuts the beads, and the leg is shorter than the gap, so they only run into each other: 2 x 6.25 less the
 /// triangle both fill, (2 x 3.5355 - 4)^2 / 4 = 2.3579, over 20 mm is 202.843: one body with that metal once;
 /// not merged, two of 125. With each block's front edge in the weld too, mitred, the metal of a weld on each block, or not
-/// merged two bodies. With a bead all round each block, its leg longer than the gap, it is one body either way, as it has
-/// always been.
+/// merged two bodies. The same with a bead all round each block, its leg longer than the gap.
 #[test]
 fn beads_in_a_narrow_gap_hold_the_metal_they_share_once() {
     let round = |name: &'static str, b: &Body, x: [f64; 2]| {
@@ -12415,9 +12518,9 @@ fn beads_in_a_narrow_gap_hold_the_metal_they_share_once() {
     let each: Vec<Body> = rings.iter().flat_map(|ring| sized(ring.clone(), true, long)).collect();
     let want = solidcraft_kernel::union_all(&each.iter().collect::<Vec<_>>()).unwrap().volume_at(1e-9).unwrap();
     assert!(want < volume_of(&each) - 100.0, "{want} of {}", volume_of(&each));
-    for merge in [true, false] {
+    for (merge, count, want) in [(true, 1, want), (false, 2, volume_of(&each))] {
         let all = sized(rings.concat(), merge, long);
-        assert!(all.len() == 1 && (volume_of(&all) - want).abs() < 0.01, "{} in {} for {want}, {merge}", volume_of(&all), all.len());
+        assert!(all.len() == count && (volume_of(&all) - want).abs() < 0.01, "{} in {} for {want}, {merge}", volume_of(&all), all.len());
     }
 }
 
